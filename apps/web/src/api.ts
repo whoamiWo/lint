@@ -1,0 +1,96 @@
+export interface ApiClientOptions {
+  baseUrl?: string;
+  token: string;
+}
+
+export class ApiError extends Error {
+  constructor(public readonly status: number, public readonly code: string, message: string) {
+    super(message);
+    this.name = 'ApiError';
+  }
+}
+
+export interface SearchHit {
+  pageKey: string;
+  path: string;
+  snippet: string;
+  score: number;
+}
+
+export interface ConflictView {
+  conflictKey: string;
+  pageKey: string;
+  subject: string;
+  predicate: string;
+  reason: string;
+  claims: Array<{
+    claimKey: string;
+    text: string;
+    sourcePath: string;
+    startLine: number;
+    endLine: number;
+    provider: string;
+    object: string;
+  }>;
+}
+
+export interface ClaimView {
+  claimKey: string;
+  pageKey: string;
+  text: string;
+  sourcePath: string;
+  startLine: number;
+  endLine: number;
+  provider: string;
+  status: 'candidate' | 'accepted' | 'rejected';
+}
+
+export function createApi(options: ApiClientOptions) {
+  const baseUrl = options.baseUrl ?? '';
+  async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
+    const response = await fetch(`${baseUrl}${path}`, {
+      ...init,
+      headers: {
+        authorization: `Bearer ${options.token}`,
+        ...(init.body ? { 'content-type': 'application/json' } : {}),
+        ...init.headers,
+      },
+    });
+    const body = (await response.json()) as T & { code?: string; message?: string };
+    if (!response.ok) throw new ApiError(response.status, body.code ?? 'HTTP_ERROR', body.message ?? '请求失败');
+    return body;
+  }
+
+  return {
+    status: () => request<Record<string, unknown>>('/api/status'),
+    workspace: () => request<Record<string, unknown>>('/api/workspace'),
+    initWorkspace: (body: unknown) => request<Record<string, unknown>>('/api/workspace/init', { method: 'POST', body: JSON.stringify(body) }),
+    recovery: () => request<{ reports: Array<Record<string, unknown>> }>('/api/recovery'),
+    recover: (runId: string) => request<Record<string, unknown>>(`/api/recovery/${encodeURIComponent(runId)}/recover`, { method: 'POST', body: JSON.stringify({}) }),
+    open: (body: unknown) => request<Record<string, unknown>>('/api/open', { method: 'POST', body: JSON.stringify(body) }),
+    preview: () => request<{ planId: string; plan: Record<string, unknown> }>('/api/preview', { method: 'POST' }),
+    apply: (planId: string) => request<Record<string, unknown>>(`/api/plans/${encodeURIComponent(planId)}/apply`, {
+      method: 'POST',
+      body: JSON.stringify({ confirm: true }),
+    }),
+    issues: () => request<{ issues: Array<Record<string, unknown>> }>('/api/issues'),
+    page: (pageKey: string) => request<Record<string, unknown>>(`/api/pages/${encodeURIComponent(pageKey)}`),
+    adjudicate: (issueId: string, decision: string, note = '') => request<Record<string, unknown>>(`/api/issues/${encodeURIComponent(issueId)}/adjudicate`, {
+      method: 'POST',
+      body: JSON.stringify({ decision, note }),
+    }),
+    claims: () => request<ClaimView[]>('/api/claims'),
+    conflicts: () => request<{ conflicts: ConflictView[] }>('/api/conflicts'),
+    search: (q: string) => request<{ query: string; hits: SearchHit[] }>(`/api/search?q=${encodeURIComponent(q)}`),
+    resolveConflict: (conflictKey: string, winnerClaimKey: string) =>
+      request<Record<string, unknown>>('/api/conflicts/adjudicate', {
+        method: 'POST',
+        body: JSON.stringify({ conflictKey, winnerClaimKey }),
+      }),
+    adjudicateClaim: (claimKey: string, decision: 'accept' | 'reject', note = '') =>
+      request<Record<string, unknown>>('/api/claims/adjudicate', {
+        method: 'POST',
+        body: JSON.stringify({ claimKey, decision, note }),
+      }),
+  };
+}

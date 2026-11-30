@@ -1,0 +1,88 @@
+import { describe, expect, it } from 'vitest';
+import { extractEntries } from '@lintwiki/core/synth/local-deterministic';
+import { renderEntries, renderPageSkeleton, renderSummary } from '@lintwiki/core/page/render';
+
+describe('local-deterministic 合成', () => {
+  it('只抽取二级标题下列表项并保留原始行号', () => {
+    const raw = [
+      '---',
+      'title: 缓存决策',
+      'wiki_page: topics/cache',
+      '---',
+      '# 缓存决策',
+      '',
+      '## 决定',
+      '- 使用本地缓存。',
+      '- 缓存过期时间为 10 分钟。',
+      '',
+      '正文不抽取。',
+      '',
+      '## 例外',
+      '* 敏感内容不缓存。',
+      '1. 有序列表暂不抽取。',
+    ].join('\n');
+    const result = extractEntries({ relativePath: 'adr/cache.md', raw });
+
+    expect(result.title).toBe('缓存决策');
+    expect(result.entries).toEqual([
+      { text: '使用本地缓存。', line: 8 },
+      { text: '缓存过期时间为 10 分钟。', line: 9 },
+      { text: '敏感内容不缓存。', line: 14 },
+    ]);
+  });
+
+  it('不抽取 frontmatter 和 fenced code block 内的列表', () => {
+    const raw = [
+      '---',
+      'title: T',
+      'items:',
+      '  - frontmatter item',
+      '---',
+      '## 正文',
+      '```md',
+      '- fake',
+      '```',
+      '- real',
+    ].join('\n');
+    expect(extractEntries({ relativePath: 'a.md', raw }).entries).toEqual([{ text: 'real', line: 10 }]);
+  });
+
+  it('支持四空格缩进列表，跳过空条目和超长条目', () => {
+    const raw = ['## 列表', '    - 缩进项', '-   ', `- ${'x'.repeat(3000)}`].join('\n');
+    const result = extractEntries({ relativePath: 'a.md', raw }, { maxEntryLength: 100 });
+    expect(result.entries).toEqual([{ text: '缩进项', line: 2 }]);
+  });
+
+  it('同一输入输出稳定且可限制条目数', () => {
+    const raw = ['## 要点', '- A', '- B', '- C'].join('\n');
+    const a = extractEntries({ relativePath: 'a.md', raw }, { maxEntries: 2 });
+    const b = extractEntries({ relativePath: 'a.md', raw }, { maxEntries: 2 });
+    expect(a).toEqual(b);
+    expect(a.entries).toHaveLength(2);
+    expect(a.truncated).toBe(true);
+  });
+
+  it('渲染的条目包含来源路径与行号', () => {
+    const rendered = renderEntries('adr/cache.md', [
+      { text: '使用本地缓存。', line: 8 },
+      { text: '10 分钟过期。', line: 9 },
+    ]);
+    expect(rendered).toBe('- 使用本地缓存。（来源：`adr/cache.md:8`）\n- 10 分钟过期。（来源：`adr/cache.md:9`）\n');
+  });
+
+  it('summary 与新页面骨架包含成对自动区块标记', () => {
+    const summary = renderSummary('adr/cache.md', 2);
+    expect(summary).toContain('adr/cache.md');
+    expect(summary).toContain('2 条');
+
+    const page = renderPageSkeleton({
+      title: '缓存决策',
+      summary,
+      entries: '- 使用本地缓存。（来源：`adr/cache.md:8`）\n',
+    });
+    expect(page).toContain('<!-- wiki:auto:start key=summary -->');
+    expect(page).toContain('<!-- wiki:auto:end key=summary -->');
+    expect(page).toContain('<!-- wiki:auto:start key=entries -->');
+    expect(page).toContain('<!-- wiki:auto:end key=entries -->');
+  });
+});

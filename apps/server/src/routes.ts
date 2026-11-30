@@ -1,0 +1,521 @@
+import { appendAdjudicationToFile } from '@lintwiki/core/adjudication/append';
+import { readFile } from 'node:fs/promises';
+import { randomUUID } from 'node:crypto';
+import { join } from 'node:path';
+import {
+  ERROR_HTTP_STATUS,
+  ERROR_MESSAGES,
+  LintWikiError,
+  toPublicError,
+  parseBlocks,
+  sha256,
+  extractLinks,
+  buildPlan,
+  applyPlan,
+} from '@lintwiki/core';
+import {
+  appendAdjudication,
+  evidenceSnapshotHash,
+  foldAdjudications,
+  parseAdjudications,
+} from '@lintwiki/core/adjudication/jsonl';
+import { foldClaimDecisions } from '@lintwiki/core/adjudication/claims';
+import { computeStoredConflicts } from '@lintwiki/core/claims/conflicts-db';
+import { SCHEMA_VERSION } from '@lintwiki/storage';
+import { buildMatchQuery } from '@lintwiki/core/search/tokenize';
+import { toHits } from '@lintwiki/core/search/search';
+import type { AdjudicationDecision, AdjudicationRequest } from '@lintwiki/core/adjudication/types';
+import type { BlockProvenanceRecord, LintIssueStatus } from '@lintwiki/core/ports/store';
+import { resolveOpenTarget, openExternally } from './open.js';
+import type { Workspace } from './workspace.js';
+import { initializeWorkspace } from './workspace.js';
+
+export interface ApiResult {
+  status: number;
+  body: unknown;
+}
+
+const DECISION_TO_STATUS: Record<AdjudicationDecision, LintIssueStatus> = {
+  accept: 'resolved',
+  reject: 'resolved',
+  merge: 'resolved',
+  defer: 'open',
+  mute: 'muted',
+};
+
+function ok(body: unknown): ApiResult {
+  return { status: 200, body };
+}
+
+function fail(code: keyof typeof ERROR_HTTP_STATUS, details?: Record<string, unknown>): ApiResult {
+  return {
+    status: ERROR_HTTP_STATUS[code],
+    body: { code, message: ERROR_MESSAGES[code], ...(details ? { details } : {}) },
+  };
+}
+
+export function adjudicationPath(workspace: Workspace): string {
+  return join(workspace.root, '.lintwiki', 'adjudications.jsonl');
+}
+
+async function readAdjudications(workspace: Workspace) {
+  try {
+    return parseAdjudications(await readFile(adjudicationPath(workspace), 'utf8'));
+  } catch {
+    return [];
+  }
+}
+
+export async function handleApi(
+  workspace: Workspace,
+  request: { method: string; path: string; body: unknown; query?: URLSearchParams },
+): Promise<ApiResult> {
+  const { method } = request;
+  // app.ts 传的是 url.pathname（不含 query），这里做一次归一：
+  // 这样直接传 "/api/search?q=x" 的内部调用也能工作。
+  const parsed = new URL(request.path, 'http://127.0.0.1');
+  const path = parsed.pathname;
+  const query = request.query ?? parsed.searchParams;
+
+  if (method === 'GET' && path === '/api/workspace') return workspaceInfo(workspace);
+  if (method === 'POST' && path === '/api/workspace/init') return initWorkspace(workspace, request.body);
+  if (method === 'POST' && path === '/api/open') return openTarget(workspace, request.body);
+  if (method === 'GET' && path === '/api/recovery') return listRecovery(workspace);
+  if (method === 'POST' && path.startsWith('/api/recovery/') && path.endsWith('/recover')) {
+    const runId = decodeURIComponent(path.slice('/api/recovery/'.length, -'/recover'.length));
+    return recoverRun(workspace, runId);
+  }
+
+  // 未初始化时只放行只读概览，其他写/读数据接口明确拒绝。
+  if (workspace.needsInit && path !== '/api/status') {
+    return fail('CONFIG_INVALID', { reason: '工作区尚未初始化。', needsInit: true });
+  }
+
+  if (method === 'GET' && path === '/api/status') return status(workspace);
+  if (method === 'GET' && path === '/api/issues') return listIssues(workspace);
+  if (method === 'GET' && path.startsWith('/api/issues/')) return getIssue(workspace, path.slice('/api/issues/'.length));
+  if (method === 'POST' && path.startsWith('/api/issues/') && path.endsWith('/adjudicate')) {
+    const issueId = path.slice('/api/issues/'.length, -'/adjudicate'.length);
+    return adjudicate(workspace, issueId, request.body);
+  }
+  if (method === 'GET' && path === '/api/pages') return listPages(workspace);
+  if (method === 'GET' && path.startsWith('/api/pages/')) {
+    return getPage(workspace, decodeURIComponent(path.slice('/api/pages/'.length)));
+  }
+  if (method === 'POST' && path === '/api/scan') return scan(workspace);
+  if (method === 'POST' && path === '/api/preview') return preview(workspace);
+  if (method === 'GET' && path.startsWith('/api/plans/')) return getPlan(workspace, path.slice('/api/plans/'.length));
+  if (method === 'POST' && path.endsWith('/apply')) {
+    const planId = path.slice('/api/plans/'.length, -'/apply'.length);
+    return apply(workspace, planId, request.body);
+  }
+  if (method === 'GET' && path === '/api/runs') return listRuns(workspace);
+  if (method === 'GET' && path === '/api/claims') return listClaims(workspace);
+  if (method === 'POST' && path.endsWith('/claims/adjudicate')) {
+    return adjudicateClaim(workspace, request.body);
+  }
+  if (method === 'GET' && path === '/api/search') {
+    return search(workspace, query.get('q') ?? '');
+  }
+  if (method === 'GET' && path === '/api/conflicts') return listConflicts(workspace);
+  if (method === 'POST' && path === '/api/conflicts/adjudicate') {
+    return adjudicateConflict(workspace, request.body);
+  }
+
+  return fail('NOT_FOUND');
+}
+
+async function status(workspace: Workspace): Promise<ApiResult> {
+  const issues = await workspace.store.listIssues();
+  const runs = await workspace.store.listRuns(5);
+  const sources = await workspace.store.listSources();
+  const pages = await workspace.store.listPages();
+
+  const counts = { error: 0, warning: 0, info: 0 };
+  for (const issue of issues) {
+    if (issue.status !== 'open') continue;
+    counts[issue.severity] += 1;
+  }
+
+  return ok({
+    ok: true,
+    versions: { app: '0.2.0', node: process.version, schema: SCHEMA_VERSION },
+    needsInit: workspace.needsInit,
+    workspace: workspace.root,
+    provider: workspace.config.providers.default,
+    counts,
+    totals: {
+      issues: issues.length,
+      muted: issues.filter((issue) => issue.status === 'muted').length,
+      resolved: issues.filter((issue) => issue.status === 'resolved').length,
+      sources: sources.length,
+      pages: pages.length,
+    },
+    recentRuns: runs,
+  });
+}
+
+async function listIssues(workspace: Workspace): Promise<ApiResult> {
+  const issues = await workspace.store.listIssues();
+  return ok({ issues });
+}
+
+async function getIssue(workspace: Workspace, issueId: string): Promise<ApiResult> {
+  const issue = await workspace.store.getIssue(issueId);
+  if (!issue) return fail('NOT_FOUND', { issueId });
+  const page = await readPage(workspace, issue.pageKey);
+  return ok({
+    issue,
+    page: page ? { pageKey: page.pageKey, blocks: page.blocks } : null,
+  });
+}
+
+async function adjudicate(workspace: Workspace, issueId: string, body: unknown): Promise<ApiResult> {
+  const request = (body ?? {}) as AdjudicationRequest;
+  const allowed: AdjudicationDecision[] = ['accept', 'reject', 'merge', 'defer', 'mute'];
+  if (!allowed.includes(request.decision)) return fail('CONFIG_INVALID', { field: 'decision' });
+
+  const issue = await workspace.store.getIssue(issueId);
+  if (!issue) return fail('NOT_FOUND', { issueId });
+
+  const snapshot = evidenceSnapshotHash([
+    issue.ruleId,
+    issue.pageKey,
+    issue.blockKey ?? '',
+    String(issue.line),
+    issue.evidence,
+  ]);
+  const event = {
+    id: randomUUID(),
+    targetType: 'issue' as const,
+    targetKey: issue.fingerprint,
+    decision: request.decision,
+    actor: request.actor ?? 'local-user',
+    note: request.note ?? '',
+    evidenceSnapshotHash: snapshot,
+    createdAt: new Date().toISOString(),
+  };
+
+  const path = adjudicationPath(workspace);
+  // 只追加，不整文件重写：避免两个请求并发时互相覆盖。
+  await appendAdjudicationToFile(path, event);
+
+  await workspace.store.setIssueStatus(issueId, DECISION_TO_STATUS[request.decision]);
+
+  return ok({ ok: true, event, status: DECISION_TO_STATUS[request.decision] });
+}
+
+interface PageView {
+  pageKey: string;
+  path: string;
+  content: string;
+  blocks: Array<{
+    key: string;
+    startLine: number;
+    endLine: number;
+    hash: string;
+    provenance: BlockProvenanceRecord | null;
+  }>;
+  links: Array<{ kind: string; target: string; line: number }>;
+  sources: Array<{ path: string; title: string | null }>;
+  issues: unknown[];
+  claims: Array<{ text: string; sourcePath: string; startLine: number }>;
+}
+
+async function listPages(workspace: Workspace): Promise<ApiResult> {
+  const pages = await workspace.store.listPages();
+  return ok({ pages });
+}
+
+async function readPage(workspace: Workspace, pageKey: string): Promise<PageView | undefined> {
+  const indexed = await workspace.store.getPage(pageKey);
+  const relative = indexed?.path ?? `${pageKey}.md`;
+  let content: string;
+  try {
+    content = await readFile(join(workspace.wikiDir, relative), 'utf8');
+  } catch {
+    return undefined;
+  }
+
+  const blocks = parseBlocks(content).blocks.map((block) => ({
+    key: block.key,
+    startLine: block.startLine,
+    endLine: block.endLine,
+    hash: sha256(content.slice(block.contentStart, block.contentEnd)),
+  }));
+  const sources = (await workspace.store.listSources())
+    .filter((source) => source.pageKey === pageKey)
+    .map((source) => ({ path: source.path, title: source.title }));
+  const issues = await workspace.store.listIssues({ pageKey });
+  const provenance = await workspace.store.listProvenance(pageKey);
+  const claims = await workspace.store.listClaims(pageKey);
+
+  return {
+    pageKey,
+    path: relative,
+    content,
+    blocks: blocks.map((block) => ({
+      ...block,
+      provenance: provenance.find((item) => item.blockKey === block.key) ?? null,
+    })),
+    links: extractLinks(content).map((link) => ({ kind: link.kind, target: link.target, line: link.line })),
+    sources,
+    issues,
+    claims,
+  };
+}
+
+async function getPage(workspace: Workspace, pageKey: string): Promise<ApiResult> {
+  const page = await readPage(workspace, pageKey);
+  if (!page) return fail('NOT_FOUND', { pageKey });
+  return ok(page);
+}
+
+async function scan(workspace: Workspace): Promise<ApiResult> {
+  const { applySlice } = await import('@lintwiki/core/slice/apply');
+  const result = await applySlice({
+    config: workspace.config,
+    store: workspace.store,
+    mode: 'scan',
+    baseDir: workspace.root,
+  });
+  return ok({ ok: true, scanned: result.scanned });
+}
+
+async function preview(workspace: Workspace): Promise<ApiResult> {
+  const plan = await buildPlan({ config: workspace.config, store: workspace.store, baseDir: workspace.root });
+  return ok({ planId: plan.id, plan });
+}
+
+async function getPlan(workspace: Workspace, planId: string): Promise<ApiResult> {
+  const stored = await workspace.store.getPlan(planId);
+  if (!stored) return fail('NOT_FOUND', { planId });
+  return ok({ id: stored.id, status: stored.status, createdAt: stored.createdAt, plan: JSON.parse(stored.json) as unknown });
+}
+
+async function apply(workspace: Workspace, planId: string, body: unknown): Promise<ApiResult> {
+  const request = (body ?? {}) as { confirm?: boolean };
+  if (request.confirm !== true) return fail('CONFIG_INVALID', { field: 'confirm' });
+
+  const result = await applyPlan({
+    config: workspace.config,
+    store: workspace.store,
+    planId,
+    baseDir: workspace.root,
+  });
+  return ok(result);
+}
+
+async function listRuns(workspace: Workspace): Promise<ApiResult> {
+  return ok({ runs: await workspace.store.listRuns(20) });
+}
+
+async function workspaceInfo(workspace: Workspace): Promise<ApiResult> {
+  return ok({
+    root: workspace.root,
+    needsInit: workspace.needsInit,
+    config: {
+      sources: workspace.config.sources,
+      wiki: workspace.config.wiki,
+      pageMapping: workspace.config.pageMapping,
+    },
+  });
+}
+
+async function initWorkspace(workspace: Workspace, body: unknown): Promise<ApiResult> {
+  const request = (body ?? {}) as {
+    sources?: string;
+    wiki?: string;
+    pageMapping?: { strategy?: 'frontmatter' | 'directory' | 'explicit' };
+  };
+  const result = await initializeWorkspace(workspace, {
+    sources: request.sources ?? '',
+    wiki: request.wiki ?? '',
+    pageMapping: request.pageMapping?.strategy ? { strategy: request.pageMapping.strategy } : undefined,
+  });
+  if (!result.ok) return fail('CONFIG_INVALID', { reason: result.reason });
+  return ok({ ok: true, config: result.config });
+}
+
+async function openTarget(workspace: Workspace, body: unknown): Promise<ApiResult> {
+  const request = (body ?? {}) as { target?: 'wiki' | 'sources' | 'page'; pageKey?: string };
+  if (!request.target) return fail('CONFIG_INVALID', { field: 'target' });
+  const resolved = resolveOpenTarget(workspace, request.target, request.pageKey);
+  if (!resolved.ok) return fail('CONFIG_INVALID', { reason: resolved.reason });
+  try {
+    await openExternally(resolved.path);
+    return ok({ ok: true, path: resolved.path });
+  } catch (error) {
+    throw new LintWikiError('IO_ERROR', { cause: error, details: { path: resolved.path } });
+  }
+}
+
+async function listRecovery(workspace: Workspace): Promise<ApiResult> {
+  const { listJournalFiles } = await import('@lintwiki/core/recovery/journal');
+  const { inspectRecovery } = await import('@lintwiki/core/recovery/inspect');
+  const journals = await listJournalFiles(workspace.root);
+  const reports = [];
+  for (const journal of journals) reports.push(await inspectRecovery(workspace.root, { runId: journal.runId }));
+  return ok({ reports });
+}
+
+async function recoverRun(workspace: Workspace, runId: string): Promise<ApiResult> {
+  const { inspectRecovery } = await import('@lintwiki/core/recovery/inspect');
+  const { repairIndex } = await import('@lintwiki/core/recovery/repair-index');
+  const { runLintSuite } = await import('@lintwiki/core/lint/run-suite');
+  const { markRecovered } = await import('@lintwiki/core/recovery/journal');
+  const report = await inspectRecovery(workspace.root, { runId });
+  if (report.status !== 'recoverable') return { status: 409, body: { code: 'RECOVERY_UNSAFE', report } };
+  const repaired = await repairIndex({ config: workspace.config, store: workspace.store, baseDir: workspace.root });
+  const lint = await runLintSuite({ config: workspace.config, store: workspace.store, baseDir: workspace.root });
+  await markRecovered(workspace.root, runId);
+  return ok({ ok: true, runId, repaired, lint });
+}
+
+export { foldAdjudications, readAdjudications, toPublicError, LintWikiError };
+
+async function listClaims(workspace: Workspace): Promise<ApiResult> {
+  const claims = await workspace.store.listAllClaims();
+  const events = await readAdjudications(workspace);
+  const decisions = foldClaimDecisions(events);
+  const accepted = new Set(decisions.accepted.map((claim) => claim.claimKey));
+
+  return ok(
+    claims.map((claim) => ({
+      claimKey: claim.claimKey,
+      pageKey: claim.pageKey,
+      text: claim.text,
+      sourcePath: claim.sourcePath,
+      startLine: claim.startLine,
+      endLine: claim.endLine,
+      provider: claim.provider,
+      status: accepted.has(claim.claimKey)
+        ? 'accepted'
+        : decisions.rejectedKeys.has(claim.claimKey)
+          ? 'rejected'
+          : 'candidate',
+    })),
+  );
+}
+
+async function adjudicateClaim(workspace: Workspace, body: unknown): Promise<ApiResult> {
+  const request = (body ?? {}) as { claimKey?: string; decision?: AdjudicationDecision; note?: string };
+  if (!request.claimKey) return fail('CONFIG_INVALID', { field: 'claimKey' });
+  if (request.decision !== 'accept' && request.decision !== 'reject') {
+    return fail('CONFIG_INVALID', { field: 'decision' });
+  }
+
+  const claims = await workspace.store.listAllClaims();
+  const target = claims.find((claim) => claim.claimKey === request.claimKey);
+  if (!target) return fail('NOT_FOUND', { claimKey: request.claimKey });
+
+  const event = {
+    id: randomUUID(),
+    targetType: 'claim' as const,
+    targetKey: target.claimKey,
+    decision: request.decision,
+    actor: 'local-user',
+    note: request.note ?? '',
+    evidenceSnapshotHash: `${target.sourcePath}:${target.startLine}:${target.endLine}`,
+    createdAt: new Date().toISOString(),
+    ...(request.decision === 'accept'
+      ? {
+          payload: {
+            text: target.text,
+            sourcePath: target.sourcePath,
+            startLine: target.startLine,
+            endLine: target.endLine,
+            provider: target.provider,
+          },
+        }
+      : {}),
+  };
+
+  await appendAdjudicationToFile(adjudicationPath(workspace), event);
+  return ok({ ok: true, event });
+}
+
+async function listConflicts(workspace: Workspace): Promise<ApiResult> {
+  const events = await readAdjudications(workspace);
+  const decisions = foldClaimDecisions(events);
+  const claims = await workspace.store.listAllClaims();
+  const conflicts = computeStoredConflicts(claims, { rejectedKeys: decisions.rejectedKeys });
+  return ok({ conflicts });
+}
+
+async function adjudicateConflict(workspace: Workspace, body: unknown): Promise<ApiResult> {
+  const request = (body ?? {}) as { conflictKey?: string; winnerClaimKey?: string; note?: string };
+  if (!request.conflictKey || !request.winnerClaimKey) {
+    return fail('CONFIG_INVALID', { field: !request.conflictKey ? 'conflictKey' : 'winnerClaimKey' });
+  }
+
+  const events = await readAdjudications(workspace);
+  const decisions = foldClaimDecisions(events);
+  const allClaims = await workspace.store.listAllClaims();
+  const conflicts = computeStoredConflicts(allClaims, { rejectedKeys: decisions.rejectedKeys });
+  const target = conflicts.find((conflict) => conflict.conflictKey === request.conflictKey);
+  if (!target) return fail('NOT_FOUND', { conflictKey: request.conflictKey });
+  if (!target.claims.some((claim) => claim.claimKey === request.winnerClaimKey)) {
+    return fail('CONFIG_INVALID', { field: 'winnerClaimKey', reason: '胜方必须是冲突组成员之一。' });
+  }
+
+  const records = new Map(allClaims.map((claim) => [claim.claimKey, claim]));
+  const winner = records.get(request.winnerClaimKey);
+  if (!winner) return fail('NOT_FOUND', { claimKey: request.winnerClaimKey });
+
+  const createdAt = new Date().toISOString();
+  // 裁决语义：接受胜方（带 payload，可重建）、驳回其余成员。
+  await appendAdjudicationToFile(adjudicationPath(workspace), {
+    id: randomUUID(),
+    targetType: 'claim',
+    targetKey: winner.claimKey,
+    decision: 'accept',
+    actor: 'local-user',
+    note: request.note ?? '',
+    evidenceSnapshotHash: `${winner.sourcePath}:${winner.startLine}:${winner.endLine}`,
+    createdAt,
+    payload: {
+      text: winner.text,
+      sourcePath: winner.sourcePath,
+      startLine: winner.startLine,
+      endLine: winner.endLine,
+      provider: winner.provider,
+    },
+  });
+  for (const claim of target.claims) {
+    if (claim.claimKey === winner.claimKey) continue;
+    await appendAdjudicationToFile(adjudicationPath(workspace), {
+      id: randomUUID(),
+      targetType: 'claim',
+      targetKey: claim.claimKey,
+      decision: 'reject',
+      actor: 'local-user',
+      note: request.note ?? '',
+      evidenceSnapshotHash: `${claim.sourcePath}:${claim.startLine}:${claim.endLine}`,
+      createdAt,
+    });
+  }
+
+  // 立即关闭已存在的 CLAIM_CONFLICT 问题，不等下一次 apply。
+  const issue = (await workspace.store.listIssues()).find(
+    (item) =>
+      item.ruleId === 'CLAIM_CONFLICT' &&
+      item.pageKey === target.pageKey &&
+      item.status === 'open' &&
+      item.evidence.includes(target.conflictKey),
+  );
+  if (issue) await workspace.store.setIssueStatus(issue.id, 'resolved');
+
+  return ok({ ok: true, conflictKey: target.conflictKey, winner: winner.claimKey, rejected: target.claims.length - 1 });
+}
+
+async function search(workspace: Workspace, query: string): Promise<ApiResult> {
+  const trimmed = query.trim();
+  if (trimmed.length === 0) return ok({ query: '', hits: [] });
+
+  const matchQuery = buildMatchQuery(trimmed);
+  if (!matchQuery) return ok({ query: trimmed, hits: [] });
+
+  const matches = await workspace.store.searchPages(matchQuery);
+  return ok({ query: trimmed, hits: toHits(matches, trimmed) });
+}

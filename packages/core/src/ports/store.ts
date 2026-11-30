@@ -1,0 +1,165 @@
+export interface SourceSnapshot {
+  /** POSIX 相对路径。 */
+  path: string;
+  contentHash: string;
+  size: number;
+  mtimeMs: number;
+  title: string | null;
+  pageKey: string | null;
+}
+
+export interface PageSnapshot {
+  pageKey: string;
+  /** 相对 wiki 根目录的 POSIX 路径。 */
+  path: string;
+  contentHash: string;
+  updatedAt: string;
+}
+
+export interface BlockSnapshot {
+  pageKey: string;
+  blockKey: string;
+  contentHash: string;
+}
+
+export interface PersistedPlan {
+  id: string;
+  createdAt: string;
+  inputsHash: string;
+  status: 'planned' | 'applied' | 'stale';
+  json: string;
+}
+
+export interface BlockProvenanceRecord {
+  pageKey: string;
+  blockKey: string;
+  provider: string;
+  model: string | null;
+  promptVersion: string;
+  inputHash: string;
+  inputTokens: number;
+  outputTokens: number;
+  estimatedCostUsd: number;
+  generatedAt: string;
+}
+
+export interface ClaimRecord {
+  claimKey: string;
+  pageKey: string;
+  blockKey: string;
+  text: string;
+  sourcePath: string;
+  startLine: number;
+  endLine: number;
+  provider: string;
+  sourceHash: string;
+  confidence: number | null;
+  createdAt: string;
+  /** 冲突分组的三个结构化字段；恢复出来的行可为空串，不参与分组。 */
+  subject: string;
+  predicate: string;
+  object: string;
+}
+
+export interface SearchDocMatch {
+  pageKey: string;
+  path: string;
+  /** 原文字面内容，用于生成摘要。 */
+  raw: string;
+  /** FTS5 相关度，越小越相关。 */
+  score: number;
+}
+
+export type LintIssueStatus = 'open' | 'muted' | 'resolved';
+
+export interface LintIssueRecord {
+  id: string;
+  ruleId: string;
+  severity: 'error' | 'warning' | 'info';
+  status: LintIssueStatus;
+  fingerprint: string;
+  pageKey: string;
+  blockKey: string | null;
+  sourcePath: string | null;
+  line: number;
+  message: string;
+  hint: string;
+  evidence: string;
+  firstSeenAt: string;
+  lastSeenAt: string;
+  resolvedAt: string | null;
+}
+
+export interface NewLintIssue {
+  ruleId: string;
+  severity: 'error' | 'warning' | 'info';
+  fingerprint: string;
+  pageKey: string;
+  blockKey: string | null;
+  sourcePath: string | null;
+  line: number;
+  message: string;
+  hint: string;
+  evidence: string;
+}
+
+/** 仓库发现的规则 ID 与严重度，便于 storage 不依赖 core 规则表。 */
+
+export type RunMode = 'scan' | 'apply' | 'plan';
+export type RunStatus = 'running' | 'success' | 'failed';
+
+export interface RunSnapshot {
+  id: string;
+  mode: RunMode;
+  startedAt: string;
+  finishedAt: string | null;
+  status: RunStatus;
+  summary: Record<string, unknown>;
+}
+
+/**
+ * 仓储端口：core 只认这个接口，SQLite 实现放在 storage。
+ * 所有实现必须保证：索引可删除后由 Markdown 重建。
+ */
+export interface StorePort {
+  getSource(path: string): Promise<SourceSnapshot | undefined>;
+  listSources(): Promise<SourceSnapshot[]>;
+  upsertSource(source: SourceSnapshot): Promise<void>;
+  deleteSource(path: string): Promise<void>;
+
+  getPage(pageKey: string): Promise<PageSnapshot | undefined>;
+  upsertPage(page: PageSnapshot): Promise<void>;
+  listPages(): Promise<PageSnapshot[]>;
+
+  upsertBlock(block: BlockSnapshot): Promise<void>;
+  listBlocks(pageKey: string): Promise<BlockSnapshot[]>;
+  upsertProvenance(record: BlockProvenanceRecord): Promise<void>;
+  listProvenance(pageKey: string): Promise<BlockProvenanceRecord[]>;
+  upsertClaims(pageKey: string, blockKey: string, claims: readonly ClaimRecord[]): Promise<void>;
+  listClaims(pageKey: string): Promise<ClaimRecord[]>;
+  listAllClaims(): Promise<ClaimRecord[]>;
+  /** 增量写入或覆盖单个页面的全文索引。 */
+  indexPageText(pageKey: string, path: string, raw: string): Promise<void>;
+  /** 按 FTS5 MATCH 表达式检索，返回按相关度排序的页面。 */
+  searchPages(matchQuery: string, limit?: number): Promise<SearchDocMatch[]>;
+  /** 全量重建全文索引（用于 doctor --recover）。 */
+  rebuildSearchIndex(entries: readonly { pageKey: string; path: string; raw: string }[]): Promise<void>;
+  savePlan(plan: PersistedPlan): Promise<void>;
+  getPlan(id: string): Promise<PersistedPlan | undefined>;
+  listPlans(limit?: number): Promise<PersistedPlan[]>;
+  updatePlanStatus(id: string, status: PersistedPlan['status']): Promise<void>;
+
+  /** 同指纹只更新 last_seen；muted 不被复活；resolved 会被重新打开。 */
+  syncIssues(pageKey: string, issues: readonly NewLintIssue[], seenAt: string): Promise<{ created: number; reopened: number }>;
+  /** 本次未出现的 open issue 标记为 resolved；muted 保持静默。 */
+  resolveMissingIssues(pageKey: string, fingerprints: readonly string[], resolvedAt: string): Promise<number>;
+  listIssues(filter?: { pageKey?: string; status?: LintIssueStatus }): Promise<LintIssueRecord[]>;
+  getIssue(id: string): Promise<LintIssueRecord | undefined>;
+  setIssueStatus(id: string, status: LintIssueStatus): Promise<void>;
+
+  startRun(run: RunSnapshot): Promise<void>;
+  finishRun(id: string, status: RunStatus, summary: Record<string, unknown>): Promise<void>;
+  listRuns(limit?: number): Promise<RunSnapshot[]>;
+
+  close(): Promise<void>;
+}

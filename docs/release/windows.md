@@ -1,0 +1,139 @@
+# Windows x64 发布说明
+
+状态：P0 绿色包（ZIP），非单 exe。平台仅 Windows x64。
+
+## 交付形态
+
+`dist-portable/` 目录即产品内容：
+
+| 文件 | 作用 |
+|---|---|
+| `node.exe` | 自带运行时（约 82 MB），无需安装 Node |
+| `lintwiki.mjs` | 全部逻辑（约 420 KB） |
+| `web/` | 界面静态资源 |
+| `LintWiki.cmd` | 双击启动：创建工作区并打开浏览器 |
+| `自检.cmd` | 双击自检：检查运行时、SQLite、Web 资源 |
+
+## 首次使用
+
+1. 解压 ZIP 到任意可写目录（不要放在 `Program Files`，避免权限问题）。
+2. 双击 `LintWiki.cmd`。
+3. 首次运行会在同目录创建 `LintWiki-Workspace/`：
+   - `.lintwiki/config.json`：工作区配置
+   - `sources/`：放入你的 Markdown 来源
+   - `wiki/`：生成的 Wiki（Obsidian 可直接打开）
+4. 浏览器自动打开，地址形如 `http://127.0.0.1:7420/?token=<一次性口令>`。
+
+如果浏览器没有自动打开，复制窗口里打印的地址手动访问。
+
+## 工作区配置
+
+`.lintwiki/config.json` 最小示例：
+
+```json
+{
+  "sources": "sources",
+  "wiki": "wiki",
+  "pageMapping": { "strategy": "frontmatter" }
+}
+```
+
+`pageMapping.strategy` 可取值：
+
+| 值 | 含义 |
+|---|---|
+| `frontmatter` | 读来源文件里的 `wiki_page:` 字段 |
+| `explicit` | 在配置的 `explicit` 映射表里逐条指定 |
+| `directory` | 按来源目录结构自动推导页面路径 |
+
+默认生成方式是 `local-deterministic`：不联网、不需要 API key、无费用。
+
+## 日常使用
+
+界面里：
+
+1. 点「预览变更」查看将要修改的页面与区块差异。
+2. 确认后点「应用变更」。
+3. 在「候选结论」里接受或驳回抽取结果；接受后再次预览并应用，条目才会进入 Wiki。
+4. 在「需要裁决的矛盾结论」里选一条为准；其余相反结论会被驳回，裁决后冲突自动关闭。
+5. 在顶部搜索框输入中文或英文关键词查找已编译页面。
+6. 在「待处理问题」里查看问题，点开后可选：确认、驳回、合并、暂缓、不再提示。
+
+终端用户可用 CLI（可选）：
+
+```bash
+pnpm cli preview --root <工作区>
+pnpm cli apply --root <工作区>
+pnpm cli issues --root <工作区>
+pnpm cli extract --source <来源文件> --persist --root <工作区>
+pnpm cli claims list --root <工作区>
+pnpm cli claims accept --key <claimKey> --root <工作区>
+pnpm cli claims reject --key <claimKey> --root <工作区>
+pnpm cli conflicts list --root <工作区>
+pnpm cli conflicts resolve --conflict <冲突key> --winner <claimKey> --root <工作区>
+pnpm cli search <关键词> --root <工作区>
+pnpm cli search <关键词> --json --root <工作区>
+```
+
+## 使用模型（可选）
+
+在 `config.json` 里切换 provider：
+
+```json
+{
+  "providers": { "default": "openai", "model": "gpt-4o-mini" }
+}
+```
+
+- 必须提供对应 provider 的密钥：`OPENAI_API_KEY` / `ANTHROPIC_API_KEY`（Ollama 不需要）。
+- 密钥只从环境变量读取，不写进 `config.json`，不会出现在输出、日志、SQLite 或 JSONL 中。
+- 远端调用只在日志里显示用量与估算成本，不记录密钥。
+- 远端失败会自动回退到本地生成，并在结果里标注回退来源。
+- 没有密钥时请保持 `local-deterministic`。
+- 远端抽取必须显式授权：`extract --allow-remote`；未授权时请求数为 0。
+
+## 发布前验证
+
+在仓库根目录执行：
+
+```bash
+corepack pnpm --filter @lintwiki/web build
+corepack pnpm build:portable
+corepack pnpm verify:portable
+```
+
+`verify:portable` 会把绿色包复制到系统临时目录，在不使用仓库 `node_modules`、系统 PATH 中 Node/pnpm 的条件下验证：版本、SQLite、Web 资源、preview/apply、中文搜索、幂等预览，以及删除索引后的重建路径。验证完成后临时目录会自动清理。
+
+## 升级
+
+### 从 0.1 / schema v3 系列升级
+
+旧工作区的 `index.sqlite` 会在首次启动时自动迁移到当前 schema v6：
+
+- v4：新增 `block_provenance`、`claims`；
+- v5：为候选结论补充结构化主题、关系和对象字段；
+- v6：新增中文逐字搜索所需的 FTS 索引。
+
+`adjudications.jsonl`、`sources/`、`wiki/` 不受影响，无需手工操作。
+
+### 常规升级
+
+1. 关闭 LintWiki 窗口。
+2. 用新版本覆盖 `node.exe`、`lintwiki.mjs`、`web/`、两个 `.cmd`。
+3. **不要删除 `LintWiki-Workspace/`**，其中 `sources/`、`wiki/`、`.lintwiki/adjudications.jsonl` 是你的数据。
+
+## 已知限制
+
+- 仅 Windows x64；macOS/Linux 未验证。
+- 绿色包约 82 MB，未做单 exe 打包。
+- 浏览器自动打开在部分受限环境会失败，此时手动复制地址。
+- 服务只监听 `127.0.0.1`，不提供局域网访问。
+- 页面详情仍支持通过 pageKey 定位；顶部搜索框可按关键词搜索已编译的 Wiki 页面。
+- Claim 裁决记录保存在 `.lintwiki/adjudications.jsonl`；删除 SQLite 后仍可从事件 payload 重建已接受内容。
+- `claims --persist` 只写候选索引，不会修改 sources 或 Wiki；接受候选后仍需显式 preview/apply。
+- 冲突检测只在候选层（同主题+同关系、结论不同）；页面正文之间的语义冲突未检测。
+- 驳回某条候选不会删除来源里的原文，仍会作为来源条目出现在页面中。
+
+- 全文搜索使用本地 SQLite FTS5；只搜索已编译的 Wiki 页面，不上传内容。
+
+- 搜索结果会在界面中高亮当前关键词；页面详情可打开 sources 目录查看来源文件。

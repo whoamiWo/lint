@@ -1,0 +1,12 @@
+{
+  "name": "@lintwiki/cli",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@lintwiki/core": "workspace:*",
+    "@lintwiki/llm": "workspace:*",
+    "@lintwiki/server": "workspace:*",
+    "@lintwiki/storage": "workspace:*"
+  }
+}

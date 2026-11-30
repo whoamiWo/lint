@@ -1,0 +1,171 @@
+import { readFile } from 'node:fs/promises';
+import { join, resolve } from 'node:path';
+import type { LintWikiConfig } from '../config/schema.js';
+import { isIssueSuppressed, parseAdjudications } from '../adjudication/jsonl.js';
+import { makeIssue, runLintOnPage, type LintIssueDraft } from './engine.js';
+import { parseBlocks } from '../markdown/block.js';
+import { scanMarkdown } from '../markdown/scan.js';
+import { computeStoredConflicts } from '../claims/conflicts-db.js';
+import { foldClaimDecisions } from '../adjudication/claims.js';
+import type { PlanPage } from '../plan/types.js';
+import type { NewLintIssue, StorePort } from '../ports/store.js';
+
+export interface RunLintSuiteOptions {
+  config: LintWikiConfig;
+  store: StorePort;
+  baseDir?: string;
+  now?: () => Date;
+  planPages?: readonly PlanPage[];
+}
+
+export interface LintSuiteResult {
+  created: number;
+  reopened: number;
+  resolved: number;
+  checkedPages: number;
+}
+
+function planConflictDrafts(page: PlanPage | undefined, pageText: string): LintIssueDraft[] {
+  if (!page) return [];
+  const spans = parseBlocks(pageText).blocks;
+  const drafts: LintIssueDraft[] = [];
+  for (const block of page.blocks) {
+    if (block.action !== 'conflict' && block.action !== 'unknown_baseline') continue;
+    const span = spans.find((item) => item.key === block.blockKey);
+    const ruleId = block.action === 'conflict' ? 'AUTO_BLOCK_CONFLICT' : 'BLOCK_BASELINE_MISSING';
+    drafts.push(
+      makeIssue(ruleId, {
+        pageKey: page.pageKey,
+        blockKey: block.blockKey,
+        line: span?.startLine ?? 1,
+        evidence: `${block.action}:${block.blockKey}:${block.baselineHash ?? 'none'}`,
+      }),
+    );
+  }
+  return drafts;
+}
+
+async function readAdjudications(baseDir: string) {
+  try {
+    return parseAdjudications(await readFile(join(baseDir, '.lintwiki', 'adjudications.jsonl'), 'utf8'));
+  } catch {
+    return [];
+  }
+}
+
+export async function runLintSuite(options: RunLintSuiteOptions): Promise<LintSuiteResult> {
+  const baseDir = options.baseDir ?? process.cwd();
+  const wikiDir = resolve(baseDir, options.config.wiki);
+  const wikiFiles = await scanMarkdown(wikiDir);
+  const knownPageKeys = new Set<string>(wikiFiles.map((file) => file.path.replace(/\.md$/i, '')));
+  const scopeKeys = [...knownPageKeys].sort();
+  const adjudications = await readAdjudications(baseDir);
+  const rejectedClaimKeys = foldClaimDecisions(adjudications).rejectedKeys;
+  const allClaims = await options.store.listAllClaims();
+  const conflicts = computeStoredConflicts(allClaims, { rejectedKeys: rejectedClaimKeys });
+  const now = options.now ?? (() => new Date());
+  const seenAt = now().toISOString();
+  let created = 0;
+  let reopened = 0;
+  let resolved = 0;
+
+  for (const pageKey of scopeKeys) {
+    const pagePath = options.planPages?.find((page) => page.pageKey === pageKey)?.pagePath ?? `${pageKey}.md`;
+    const text = await readFile(join(wikiDir, pagePath), 'utf8');
+    const baselineBlockKeys = new Set((await options.store.listBlocks(pageKey)).map((block) => block.blockKey));
+    const pagePlan = options.planPages?.find((page) => page.pageKey === pageKey);
+    const lifecycleDrafts: LintIssueDraft[] = [];
+
+    if (pagePlan?.action === 'source_removed') {
+      lifecycleDrafts.push(
+        makeIssue('SOURCE_DELETED', {
+          pageKey,
+          sourcePath: pagePlan.sourcePaths[0] ?? null,
+          line: 1,
+          evidence: pagePlan.sourcePaths[0] ?? pageKey,
+        }),
+      );
+    }
+    if (pagePlan && (pagePlan.action === 'conflict' || pagePlan.action === 'skipped')) {
+      lifecycleDrafts.push(
+        makeIssue('PAGE_NOT_COMPILED', {
+          pageKey,
+          sourcePath: pagePlan.sourcePaths[0] ?? null,
+          line: 1,
+          evidence: pagePlan.sourcePaths[0] ?? pageKey,
+        }),
+      );
+    }
+
+    const drafts = [
+      ...runLintOnPage({
+        pageKey,
+        pageText: text,
+        knownPageKeys,
+        ...(baselineBlockKeys.size > 0 ? { baselineBlockKeys } : {}),
+      }),
+      ...planConflictDrafts(pagePlan, text),
+      ...lifecycleDrafts,
+      ...claimConflictDrafts(conflicts, pageKey),
+      ...lowEvidenceDrafts(allClaims, pageKey),
+    ].filter((draft) => !isIssueSuppressed(draft, adjudications));
+
+    const result = await options.store.syncIssues(
+      pageKey,
+      drafts.map((draft): NewLintIssue => ({ ...draft })),
+      seenAt,
+    );
+    created += result.created;
+    reopened += result.reopened;
+    resolved += await options.store.resolveMissingIssues(
+      pageKey,
+      drafts.map((draft) => draft.fingerprint),
+      seenAt,
+    );
+  }
+
+  return { created, reopened, resolved, checkedPages: scopeKeys.length };
+}
+
+/**
+ * CLAIM_CONFLICT 的触发入口。
+ * line 固定为 1，evidence 为冲突指纹：这样同一冲突组的指纹稳定，
+ * 裁决后冲突组消失时 resolveMissingIssues 才能自动关闭它。
+ */
+function claimConflictDrafts(
+  conflicts: readonly import('../claims/conflicts-db.js').StoredConflict[],
+  pageKey: string,
+): LintIssueDraft[] {
+  return conflicts
+    .filter((conflict) => conflict.pageKey === pageKey)
+    .map((conflict) =>
+      makeIssue('CLAIM_CONFLICT', {
+        pageKey,
+        line: 1,
+        evidence: `${conflict.conflictKey}:${conflict.subject}:${conflict.predicate}`,
+      }),
+    );
+}
+
+/**
+ * CLAIM_LOW_EVIDENCE：置信度缺失或偏低的候选。
+ * evidence 用 claimKey 保证指纹稳定；Claim 被替换为高置信度后指纹消失，
+ * resolveMissingIssues 会自动关闭它。
+ */
+function lowEvidenceDrafts(
+  claims: readonly import('../ports/store.js').ClaimRecord[],
+  pageKey: string,
+): LintIssueDraft[] {
+  return claims
+    .filter((claim) => claim.pageKey === pageKey)
+    .filter((claim) => claim.confidence === null || claim.confidence < 0.5)
+    .map((claim) =>
+      makeIssue('CLAIM_LOW_EVIDENCE', {
+        pageKey,
+        blockKey: claim.blockKey,
+        sourcePath: claim.sourcePath,
+        line: claim.startLine,
+        evidence: `${claim.claimKey}:${claim.confidence ?? 'unknown'}`,
+      }),
+    );
+}

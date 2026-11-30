@@ -1,0 +1,78 @@
+import { useState } from 'react';
+import type { SearchHit } from '../api';
+import { HighlightText } from './HighlightText';
+
+export function SearchPanel({
+  busy,
+  onSearch,
+  onOpen,
+}: {
+  busy: boolean;
+  onSearch: (query: string) => Promise<SearchHit[]>;
+  onOpen: (pageKey: string) => void;
+}) {
+  const [query, setQuery] = useState('');
+  const [hits, setHits] = useState<SearchHit[]>([]);
+  const [searched, setSearched] = useState(false);
+
+  async function submit() {
+    const value = query.trim();
+    if (!value) {
+      setHits([]);
+      setSearched(false);
+      return;
+    }
+    setHits(await onSearch(value));
+    setSearched(true);
+  }
+
+  return (
+    <section className="rounded-lg border border-slate-200 p-4">
+      <div className="flex gap-2">
+        <input
+          className="min-w-0 flex-1 rounded border border-slate-300 px-3 py-2 text-sm"
+          value={query}
+          onChange={(event) => setQuery(event.target.value)}
+          onKeyDown={(event) => {
+            if (event.key === 'Enter') void submit();
+          }}
+          placeholder="搜索 Wiki，例如：缓存、Redis、过期"
+          aria-label="搜索 Wiki"
+        />
+        <button
+          type="button"
+          className="rounded bg-slate-900 px-3 py-2 text-xs text-white disabled:opacity-40"
+          disabled={busy || query.trim().length === 0}
+          onClick={() => void submit()}
+        >
+          搜索
+        </button>
+      </div>
+
+      {searched && (
+        <div className="mt-3">
+          {hits.length === 0 ? (
+            <p className="text-xs text-slate-500">没有找到匹配页面。</p>
+          ) : (
+            <ul className="space-y-2">
+              {hits.map((hit) => (
+                <li key={hit.pageKey} className="rounded bg-slate-50 p-2">
+                  <button
+                    type="button"
+                    className="text-left text-xs font-medium text-slate-800 hover:underline"
+                    onClick={() => onOpen(hit.pageKey)}
+                  >
+                    {hit.pageKey} · {hit.path}
+                  </button>
+                  <p className="mt-1 line-clamp-2 text-[11px] text-slate-600">
+                    <HighlightText text={hit.snippet} needles={[query]} />
+                  </p>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      )}
+    </section>
+  );
+}

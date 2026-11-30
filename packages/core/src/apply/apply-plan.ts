@@ -1,0 +1,295 @@
+import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { dirname, join, resolve } from 'node:path';
+import { randomUUID } from 'node:crypto';
+import type { LintWikiConfig } from '../config/schema.js';
+import { LintWikiError } from '../errors/codes.js';
+import { runLintSuite } from '../lint/run-suite.js';
+import type { ClaimRecord } from '../ports/store.js';
+import { parseBlocks } from '../markdown/block.js';
+import { scanMarkdown, sha256 } from '../markdown/scan.js';
+import { CompilePlanSchema, type CompilePlan, type PlanPage } from '../plan/types.js';
+import { computeInputsHash } from '../plan/build-plan.js';
+import type { StorePort } from '../ports/store.js';
+import { createJournal, markCompleted, markFailed, markFileWritten } from '../recovery/journal.js';
+import { repairIndex } from '../recovery/repair-index.js';
+
+export interface ApplyPlanOptions {
+  config: LintWikiConfig;
+  store: StorePort;
+  planId: string;
+  baseDir?: string;
+  now?: () => Date;
+}
+
+export interface ApplyPartialFailure {
+  stage: 'index' | 'lint';
+  message: string;
+}
+
+export interface ApplyPlanResult {
+  planId: string;
+  /** recovery journal 的 runId；未写文件时为 null。 */
+  runId: string | null;
+  writtenFiles: string[];
+  skippedPages: { pageKey: string; reason: string }[];
+  issues: { created: number; reopened: number; resolved: number };
+  indexUpdated: boolean;
+  lintUpdated: boolean;
+  recoveryStatus: 'completed' | 'failed_recoverable';
+  requiresDoctor: boolean;
+  partialFailure?: ApplyPartialFailure;
+}
+
+async function readIfExists(path: string): Promise<string | undefined> {
+  try {
+    return await readFile(path, 'utf8');
+  } catch (error) {
+    if (typeof error === 'object' && error !== null && 'code' in error && error.code === 'ENOENT') return undefined;
+    throw new LintWikiError('IO_ERROR', { cause: error, details: { path } });
+  }
+}
+
+async function writeFileAtomic(target: string, content: string): Promise<void> {
+  await mkdir(dirname(target), { recursive: true });
+  const temporary = `${target}.lintwiki-tmp-${randomUUID()}`;
+  try {
+    await writeFile(temporary, content, 'utf8');
+    await rename(temporary, target);
+  } catch (error) {
+    await rm(temporary, { force: true });
+    throw new LintWikiError('IO_ERROR', { cause: error, details: { path: target } });
+  }
+}
+
+function pageNeedsWrite(page: PlanPage): boolean {
+  return page.nextPageText !== null && (page.action === 'create' || page.action === 'update');
+}
+
+function messageOf(error: unknown): string {
+  return error instanceof Error ? error.message : '未知错误';
+}
+
+/**
+ * 应用已审查的计划，分三段执行：
+ *   A 写入文件   —— 失败即抛错（journal 记录 failed_recoverable）
+ *   B 更新索引   —— 失败降级为 partialFailure(stage=index)
+ *   C 全库 Lint  —— 失败降级为 partialFailure(stage=lint)
+ * 这样"文件已写入但索引未完成"是可见状态，而不是伪装成整体失败。
+ */
+export async function applyPlan(options: ApplyPlanOptions): Promise<ApplyPlanResult> {
+  const { config, store, planId } = options;
+  const baseDir = options.baseDir ?? process.cwd();
+  const clock = options.now ?? (() => new Date());
+  const sourcesDir = resolve(baseDir, config.sources);
+  const wikiDir = resolve(baseDir, config.wiki);
+
+  const persisted = await store.getPlan(planId);
+  if (!persisted) throw new LintWikiError('NOT_FOUND', { details: { planId } });
+  if (persisted.status === 'applied') throw new LintWikiError('PLAN_ALREADY_APPLIED', { details: { planId } });
+  if (persisted.status === 'stale') {
+    throw new LintWikiError('PLAN_STALE', { details: { planId, reason: '这个计划已经失效。' } });
+  }
+
+  let plan: CompilePlan;
+  try {
+    plan = CompilePlanSchema.parse(JSON.parse(persisted.json) as unknown);
+  } catch (error) {
+    throw new LintWikiError('PLAN_STALE', { cause: error, details: { planId, reason: '计划内容无法解析。' } });
+  }
+
+  // ---- 阶段 0：TOCTOU 校验（失败零写入） ----
+  const scanned = await scanMarkdown(sourcesDir, { ignore: config.ignore });
+  const currentHashes: Record<string, string> = {};
+  for (const file of scanned) currentHashes[file.path] = file.contentHash;
+  const currentInputsHash = computeInputsHash({ config, baseDir, sourceHashes: currentHashes });
+
+  if (currentInputsHash !== plan.inputsHash) {
+    await store.updatePlanStatus(planId, 'stale');
+    const changed = new Set([...Object.keys(currentHashes), ...Object.keys(plan.sourceHashes)]);
+    const drift = [...changed].filter((path) => currentHashes[path] !== plan.sourceHashes[path]).sort();
+    throw new LintWikiError('PLAN_STALE', { details: { planId, files: drift } });
+  }
+
+  const pageDrift: string[] = [];
+  for (const page of plan.pages) {
+    if (page.action === 'source_removed') continue;
+    const current = await readIfExists(join(wikiDir, page.pagePath));
+    const currentHash = current === undefined ? null : sha256(current);
+    if (currentHash !== page.pageHashBefore) pageDrift.push(page.pagePath);
+  }
+  if (pageDrift.length > 0) {
+    await store.updatePlanStatus(planId, 'stale');
+    throw new LintWikiError('PLAN_STALE', { details: { planId, files: pageDrift.sort() } });
+  }
+
+  // ---- 阶段 A：写入文件 ----
+  const writtenFiles: string[] = [];
+  const skippedPages: ApplyPlanResult['skippedPages'] = [];
+  const writablePages = plan.pages.filter((page) => pageNeedsWrite(page) && page.nextPageText !== null);
+  const journalRunId = randomUUID();
+
+  if (writablePages.length > 0) {
+    await createJournal(baseDir, {
+      runId: journalRunId,
+      planId,
+      startedAt: clock().toISOString(),
+      files: writablePages.map((page) => ({
+        path: page.pagePath,
+        beforeHash: page.pageHashBefore,
+        afterHash: sha256(page.nextPageText ?? ''),
+      })),
+    });
+  }
+
+  try {
+    for (const page of plan.pages) {
+      if (page.action === 'skipped' || page.action === 'conflict' || page.action === 'source_removed') {
+        skippedPages.push({ pageKey: page.pageKey, reason: page.reason ?? page.action });
+        continue;
+      }
+      if (!pageNeedsWrite(page)) continue;
+      if (page.nextPageText === null) continue;
+
+      await writeFileAtomic(join(wikiDir, page.pagePath), page.nextPageText);
+      writtenFiles.push(page.pagePath);
+      if (writablePages.length > 0) await markFileWritten(baseDir, journalRunId, page.pagePath);
+    }
+  } catch (error) {
+    if (writablePages.length > 0) {
+      await markFailed(baseDir, journalRunId, messageOf(error)).catch(() => undefined);
+    }
+    throw error;
+  }
+
+  // ---- 阶段 B：更新索引 ----
+  let indexUpdated = true;
+  let partialFailure: ApplyPartialFailure | undefined;
+
+  try {
+    // 先从磁盘补齐派生索引。这样即使 index.sqlite 被删除，
+    // 一次 preview + apply 也能恢复 pages、blocks 和 FTS；已有 provenance/claims 会保留。
+    await repairIndex({ config, store, baseDir });
+    for (const change of plan.changedSources.filter((item) => item.kind === 'deleted')) {
+      await store.deleteSource(change.path);
+    }
+    for (const page of writablePages) {
+      if (page.nextPageText === null) continue;
+      await store.upsertPage({
+        pageKey: page.pageKey,
+        path: page.pagePath,
+        contentHash: sha256(page.nextPageText),
+        updatedAt: clock().toISOString(),
+      });
+      const parsed = parseBlocks(page.nextPageText);
+      for (const span of parsed.blocks) {
+        const content = page.nextPageText.slice(span.contentStart, span.contentEnd);
+        await store.upsertBlock({ pageKey: page.pageKey, blockKey: span.key, contentHash: sha256(content) });
+        await store.upsertProvenance({
+          pageKey: page.pageKey,
+          blockKey: span.key,
+          provider: config.providers.default,
+          model: config.providers.model ?? null,
+          promptVersion: 's1-local-deterministic',
+          inputHash: computeInputsHash({ config, baseDir, sourceHashes: currentHashes }),
+          inputTokens: Math.ceil((page.nextPageText.length) / 2),
+          outputTokens: content.length,
+          estimatedCostUsd: 0,
+          generatedAt: clock().toISOString(),
+        });
+      }
+      const claims: ClaimRecord[] = page.claims.map((claim) => ({
+        claimKey: sha256(`${page.pageKey}\\0entries\\0${claim.sourcePath}\\0${claim.startLine}\\0${claim.text}`),
+        pageKey: page.pageKey,
+        blockKey: 'entries',
+        text: claim.text,
+        sourcePath: claim.sourcePath,
+        startLine: claim.startLine,
+        endLine: claim.endLine,
+        provider: config.providers.default,
+        sourceHash: currentHashes[claim.sourcePath] ?? '',
+        confidence: config.providers.default === 'local-deterministic' ? 1 : null,
+        createdAt: clock().toISOString(),
+        // 页面 entries 由条目文本渲染，没有三元组语义，不参与冲突分组。
+        subject: '',
+        predicate: '',
+        object: '',
+      }));
+      if (claims.length > 0) await store.upsertClaims(page.pageKey, 'entries', claims);
+      for (const sourcePath of page.sourcePaths) {
+        const hash = currentHashes[sourcePath];
+        if (!hash) continue;
+        const existing = await store.getSource(sourcePath);
+        const file = scanned.find((item) => item.path === sourcePath);
+        await store.upsertSource({
+          path: sourcePath,
+          contentHash: hash,
+          size: file?.size ?? existing?.size ?? 0,
+          mtimeMs: file?.mtimeMs ?? existing?.mtimeMs ?? 0,
+          title: existing?.title ?? null,
+          pageKey: page.pageKey,
+        });
+      }
+    }
+    // FTS 是可重建派生索引；阶段 B 成功后同步所有当前 Wiki 页面。
+    const indexedPages = await store.listPages();
+    for (const indexedPage of indexedPages) {
+      const indexedText = await readIfExists(join(wikiDir, indexedPage.path));
+      if (indexedText !== undefined) await store.indexPageText(indexedPage.pageKey, indexedPage.path, indexedText);
+    }
+  } catch (error) {
+    indexUpdated = false;
+    partialFailure = { stage: 'index', message: messageOf(error) };
+    if (writablePages.length > 0) {
+      await markFailed(baseDir, journalRunId, `索引阶段失败：${messageOf(error)}`).catch(() => undefined);
+    }
+  }
+
+  // ---- 阶段 C：全库 Lint ----
+  let lintUpdated = false;
+  let issues = { created: 0, reopened: 0, resolved: 0 };
+  if (indexUpdated) {
+    try {
+      const result = await runLintSuite({
+        config,
+        store,
+        baseDir,
+        now: clock,
+        planPages: plan.pages,
+      });
+      issues = { created: result.created, reopened: result.reopened, resolved: result.resolved };
+      lintUpdated = true;
+    } catch (error) {
+      partialFailure = { stage: 'lint', message: messageOf(error) };
+    }
+  }
+
+  if (partialFailure) {
+    return {
+      planId,
+      runId: writablePages.length > 0 ? journalRunId : null,
+      writtenFiles,
+      skippedPages,
+      issues,
+      indexUpdated,
+      lintUpdated,
+      recoveryStatus: 'failed_recoverable',
+      requiresDoctor: true,
+      partialFailure,
+    };
+  }
+
+  if (writablePages.length > 0) await markCompleted(baseDir, journalRunId);
+  await store.updatePlanStatus(planId, 'applied');
+
+  return {
+    planId,
+    runId: writablePages.length > 0 ? journalRunId : null,
+    writtenFiles,
+    skippedPages,
+    issues,
+    indexUpdated: true,
+    lintUpdated: true,
+    recoveryStatus: 'completed',
+    requiresDoctor: false,
+  };
+}

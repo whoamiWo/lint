@@ -1,0 +1,141 @@
+import { readFile } from 'node:fs/promises';
+import { join, relative, resolve } from 'node:path';
+import type { LintWikiConfig } from '../config/schema.js';
+import { parseFrontmatter } from '../markdown/frontmatter.js';
+import { parseBlocks } from '../markdown/block.js';
+import { scanMarkdown, sha256 } from '../markdown/scan.js';
+import { resolvePageKey } from '../mapping/page-key.js';
+import type { StorePort } from '../ports/store.js';
+
+export interface RepairIndexResult {
+  sources: number;
+  pages: number;
+  blocks: number;
+  deletedSources: number;
+}
+
+/**
+ * 只读取 Markdown，重建 SQLite 派生索引；绝不写入 sources/wiki。
+ */
+export async function repairIndex(options: {
+  config: LintWikiConfig;
+  store: StorePort;
+  baseDir?: string;
+}): Promise<RepairIndexResult> {
+  const baseDir = options.baseDir ?? process.cwd();
+  const sourcesDir = resolve(baseDir, options.config.sources);
+  const wikiDir = resolve(baseDir, options.config.wiki);
+  const scannedSources = await scanMarkdown(sourcesDir, { ignore: options.config.ignore });
+  const existingSources = await options.store.listSources();
+  const seenSources = new Set<string>();
+  let sources = 0;
+
+  for (const file of scannedSources) {
+    const raw = await readFile(join(sourcesDir, file.path), 'utf8');
+    const frontmatter = parseFrontmatter(raw);
+    const mapping = resolvePageKey({
+      relativePath: file.path,
+      frontmatter: frontmatter.data,
+      config: options.config,
+    });
+    const pageKey = 'pageKey' in mapping ? mapping.pageKey : null;
+    const title = frontmatter.data.title ?? null;
+    await options.store.upsertSource({
+      path: file.path,
+      contentHash: file.contentHash,
+      size: file.size,
+      mtimeMs: file.mtimeMs,
+      title,
+      pageKey,
+    });
+    seenSources.add(file.path);
+    sources += 1;
+  }
+
+  let deletedSources = 0;
+  for (const existing of existingSources) {
+    if (seenSources.has(existing.path)) continue;
+    await options.store.deleteSource(existing.path);
+    deletedSources += 1;
+  }
+
+  const scannedPages = await scanMarkdown(wikiDir);
+  let pages = 0;
+  let blocks = 0;
+  const collected: { pageKey: string; path: string; raw: string }[] = [];
+  for (const file of scannedPages) {
+    const pageKey = file.path.replace(/\.md$/i, '');
+    const raw = await readFile(join(wikiDir, file.path), 'utf8');
+    collected.push({ pageKey, path: file.path, raw });
+    await options.store.upsertPage({
+      pageKey,
+      path: file.path,
+      contentHash: file.contentHash,
+      updatedAt: new Date().toISOString(),
+    });
+    pages += 1;
+
+    const parsed = parseBlocks(raw);
+    const existingProvenance = new Map(
+      (await options.store.listProvenance(pageKey)).map((record) => [record.blockKey, record]),
+    );
+    const existingClaims = new Map(
+      (await options.store.listClaims(pageKey)).map((claim) => [claim.claimKey, claim]),
+    );
+    for (const span of parsed.blocks) {
+      const content = raw.slice(span.contentStart, span.contentEnd);
+      await options.store.upsertBlock({ pageKey, blockKey: span.key, contentHash: sha256(content) });
+      if (!existingProvenance.has(span.key)) {
+        await options.store.upsertProvenance({
+          pageKey,
+          blockKey: span.key,
+          provider: 'recovered-index',
+          model: null,
+          promptVersion: 'recovered-index',
+          inputHash: file.contentHash,
+          inputTokens: 0,
+          outputTokens: content.length,
+          estimatedCostUsd: 0,
+          generatedAt: new Date().toISOString(),
+        });
+      }
+      if (span.key === 'entries') {
+        const claims = [];
+        const rows = content.split(/\r?\n/);
+        for (let index = 0; index < rows.length; index += 1) {
+          const row = rows[index] ?? '';
+          const match = /^\s*[-*]\s+(.+?)（来源：`([^`]+):(\d+)`）\s*$/.exec(row);
+          if (!match?.[1] || !match[2] || !match[3]) continue;
+          const text = match[1];
+          const sourcePath = match[2];
+          const line = Number(match[3]);
+          claims.push({
+            claimKey: sha256(`${pageKey}\\0entries\\0${sourcePath}\\0${line}\\0${text}`),
+            pageKey,
+            blockKey: 'entries',
+            text,
+            sourcePath,
+            startLine: line,
+            endLine: line,
+            provider: 'recovered-index',
+            sourceHash: '',
+            confidence: null,
+            createdAt: new Date().toISOString(),
+            // 从文本恢复的行没有结构化三元组，标注为空以免误参与冲突分组。
+            subject: '',
+            predicate: '',
+            object: '',
+          });
+        }
+        const missingClaims = claims.filter((claim) => !existingClaims.has(claim.claimKey));
+        if (missingClaims.length > 0) await options.store.upsertClaims(pageKey, 'entries', missingClaims);
+      }
+      blocks += 1;
+    }
+  }
+
+  // 全文索引同理：可重建，但必须重建，否则恢复后搜索是空的。
+  await options.store.rebuildSearchIndex(collected);
+
+  return { sources, pages, blocks, deletedSources };
+}

@@ -1,0 +1,152 @@
+import { describe, expect, it } from 'vitest';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach } from 'vitest';
+import { createJournal, markFailed } from '@lintwiki/core/recovery/journal';
+import { inspectRecovery } from '@lintwiki/core/recovery/inspect';
+
+const directories: string[] = [];
+async function tempDir(): Promise<string> {
+  const path = await mkdtemp(join(tmpdir(), 'lintwiki-inspect-'));
+  directories.push(path);
+  return path;
+}
+afterEach(async () => {
+  await Promise.all(
+    directories.splice(0).map((path) =>
+      rm(path, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }).catch(() => undefined),
+    ),
+  );
+});
+
+async function setupWorkspace(files: Record<string, string>) {
+  const root = await tempDir();
+  await mkdir(join(root, '.lintwiki'), { recursive: true });
+  await mkdir(join(root, 'sources'), { recursive: true });
+  await mkdir(join(root, 'wiki'), { recursive: true });
+  for (const [path, content] of Object.entries(files)) {
+    await mkdir(join(root, 'wiki', path, '..'), { recursive: true });
+    await writeFile(join(root, 'wiki', path), content);
+  }
+  return root;
+}
+
+describe('恢复检查 inspectRecovery', () => {
+  it('文件为 afterHash 时判定可安全恢复（只重建索引）', async () => {
+    const root = await setupWorkspace({ 'a.md': 'new content\n' });
+    await createJournal(root, {
+      runId: 'r1',
+      planId: 'p1',
+      startedAt: '2026-01-01T00:00:00.000Z',
+      files: [{ path: 'a.md', beforeHash: 'old', afterHash: 'H_NEW' }],
+    });
+    await markFailed(root, 'r1', '索引失败');
+
+    const report = await inspectRecovery(root, { runId: 'r1', hashOf: () => 'H_NEW' });
+    expect(report.status).toBe('recoverable');
+    expect(report.files[0]).toMatchObject({
+      path: 'a.md',
+      currentHash: 'H_NEW',
+      state: 'after',
+      action: 'rebuild-index',
+    });
+  });
+
+  it('文件仍为 beforeHash 时判定未应用，不擅自写入', async () => {
+    const root = await setupWorkspace({ 'a.md': 'old content\n' });
+    await createJournal(root, {
+      runId: 'r2',
+      planId: 'p2',
+      startedAt: '2026-01-01T00:00:00.000Z',
+      files: [{ path: 'a.md', beforeHash: 'H_OLD', afterHash: 'H_NEW' }],
+    });
+    await markFailed(root, 'r2', '写入前失败');
+
+    const report = await inspectRecovery(root, { runId: 'r2', hashOf: () => 'H_OLD' });
+    expect(report.status).toBe('not_applied');
+    expect(report.files[0]?.action).toBe('await-preview');
+  });
+
+  it('文件被再次修改时判定为不安全，禁止自动恢复', async () => {
+    const root = await setupWorkspace({ 'a.md': 'manual edit\n' });
+    await createJournal(root, {
+      runId: 'r3',
+      planId: 'p3',
+      startedAt: '2026-01-01T00:00:00.000Z',
+      files: [{ path: 'a.md', beforeHash: 'H_OLD', afterHash: 'H_NEW' }],
+    });
+    await markFailed(root, 'r3', '写入后人工改动');
+
+    const report = await inspectRecovery(root, { runId: 'r3', hashOf: () => 'H_MANUAL' });
+    expect(report.status).toBe('failed_unsafe');
+    expect(report.files[0]?.action).toBe('manual-intervention');
+    expect(report.blockers.join(' ')).toContain('人工');
+  });
+
+  it('文件缺失时报告 blocked', async () => {
+    const root = await setupWorkspace({});
+    await createJournal(root, {
+      runId: 'r4',
+      planId: 'p4',
+      startedAt: '2026-01-01T00:00:00.000Z',
+      files: [{ path: 'gone.md', beforeHash: null, afterHash: 'H_NEW' }],
+    });
+    await markFailed(root, 'r4', '文件缺失');
+
+    const report = await inspectRecovery(root, { runId: 'r4', hashOf: () => null });
+    expect(report.status).toBe('failed_unsafe');
+    expect(report.files[0]?.state).toBe('missing');
+    expect(report.blockers.length).toBeGreaterThan(0);
+  });
+
+  it('发现残留临时文件时阻止自动恢复', async () => {
+    const root = await setupWorkspace({ 'a.md': 'new\n' });
+    await writeFile(join(root, 'wiki', 'a.md.lintwiki-tmp-123'), 'partial');
+    await createJournal(root, {
+      runId: 'r5',
+      planId: 'p5',
+      startedAt: '2026-01-01T00:00:00.000Z',
+      files: [{ path: 'a.md', beforeHash: null, afterHash: 'H_NEW' }],
+    });
+    await markFailed(root, 'r5', '中断');
+
+    const report = await inspectRecovery(root, { runId: 'r5', hashOf: () => 'H_NEW' });
+    expect(report.tempFiles.length).toBeGreaterThan(0);
+    expect(report.status).toBe('failed_unsafe');
+  });
+
+  it('journal 不存在时返回明确原因而不是抛异常', async () => {
+    const root = await setupWorkspace({});
+    const report = await inspectRecovery(root, { runId: 'ghost', hashOf: () => null });
+    expect(report.status).toBe('missing-journal');
+    expect(report.files).toEqual([]);
+  });
+
+  it('已完成 journal 不需要恢复', async () => {
+    const root = await setupWorkspace({});
+    await createJournal(root, {
+      runId: 'r6', planId: 'p6', startedAt: '2026-01-01T00:00:00.000Z',
+      files: [{ path: 'a.md', beforeHash: null, afterHash: 'H' }],
+    });
+    const { markCompleted } = await import('@lintwiki/core/recovery/journal');
+    await markCompleted(root, 'r6');
+
+    const report = await inspectRecovery(root, { runId: 'r6', hashOf: () => 'H' });
+    expect(report.status).toBe('completed');
+    expect(report.files).toEqual([]);
+  });
+
+  it('拒绝路径逃逸', async () => {
+    const root = await setupWorkspace({});
+    await createJournal(root, {
+      runId: 'r7', planId: 'p7', startedAt: '2026-01-01T00:00:00.000Z',
+      files: [{ path: '../outside.md', beforeHash: null, afterHash: 'H' }],
+    });
+    await markFailed(root, 'r7', '可疑路径');
+
+    const report = await inspectRecovery(root, { runId: 'r7', hashOf: () => 'H' });
+    expect(report.status).toBe('failed_unsafe');
+    expect(report.blockers.join(' ')).toContain('路径');
+  });
+});

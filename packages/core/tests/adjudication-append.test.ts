@@ -1,0 +1,40 @@
+import { describe, expect, it } from 'vitest';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach } from 'vitest';
+import { appendAdjudicationToFile } from '@lintwiki/core/adjudication/append';
+import { parseAdjudications } from '@lintwiki/core/adjudication/jsonl';
+import type { AdjudicationEvent } from '@lintwiki/core/adjudication/types';
+
+const directories: string[] = [];
+afterEach(async () => {
+  await Promise.all(directories.splice(0).map((path) => rm(path, { recursive: true, force: true }).catch(() => undefined)));
+});
+
+function event(index: number): AdjudicationEvent {
+  return {
+    id: `event-${index}`,
+    targetType: 'issue',
+    targetKey: `fingerprint-${index}`,
+    decision: 'mute',
+    actor: 'test',
+    note: '',
+    evidenceSnapshotHash: `hash-${index}`,
+    createdAt: new Date(2026, 0, 1, 0, 0, index).toISOString(),
+  };
+}
+
+describe('JSONL 原子追加', () => {
+  it('并发追加 50 条事件不丢失、不覆盖', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'lintwiki-append-'));
+    directories.push(root);
+    const path = join(root, 'adjudications.jsonl');
+
+    await Promise.all(Array.from({ length: 50 }, (_, index) => appendAdjudicationToFile(path, event(index))));
+
+    const parsed = parseAdjudications(await readFile(path, 'utf8'));
+    expect(parsed).toHaveLength(50);
+    expect(new Set(parsed.map((item) => item.id)).size).toBe(50);
+  });
+});

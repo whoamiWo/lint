@@ -1,0 +1,110 @@
+import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest';
+import { ApiError, createApi } from '../src/api';
+
+interface Call {
+  url: string;
+  init: RequestInit;
+}
+
+function mockFetch(response: { status?: number; body?: unknown; jsonThrows?: boolean }) {
+  const calls: Call[] = [];
+  const fetchMock = vi.fn(async (url: string, init: RequestInit = {}) => {
+    calls.push({ url, init });
+    return {
+      ok: (response.status ?? 200) < 400,
+      status: response.status ?? 200,
+      json: async () => {
+        if (response.jsonThrows) throw new SyntaxError('Unexpected token <');
+        return response.body ?? {};
+      },
+    } as unknown as Response;
+  });
+  vi.stubGlobal('fetch', fetchMock);
+  return calls;
+}
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
+
+describe('Web API 客户端', () => {
+  beforeEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it('所有请求都带 Bearer 口令', async () => {
+    const calls = mockFetch({ body: { ok: true } });
+    const api = createApi({ token: 'secret-token' });
+    await api.status();
+    expect((calls[0]?.init.headers as Record<string, string>).authorization).toBe('Bearer secret-token');
+  });
+
+  it('无请求体时不发 content-type，有请求体时才发 JSON', async () => {
+    const calls = mockFetch({ body: { ok: true } });
+    const api = createApi({ token: 't' });
+    await api.issues();
+    await api.preview();
+    await api.adjudicate('issue-1', 'accept');
+    expect((calls[0]?.init.headers as Record<string, string>)['content-type']).toBeUndefined();
+    expect(calls[1]?.init.method).toBe('POST');
+    expect((calls[1]?.init.headers as Record<string, string>)['content-type']).toBeUndefined();
+    expect(calls[2]?.init.method).toBe('POST');
+    expect((calls[2]?.init.headers as Record<string, string>)['content-type']).toBe('application/json');
+  });
+
+  it('错误响应转成 ApiError，保留状态码与错误码', async () => {
+    mockFetch({ status: 409, body: { code: 'PLAN_STALE', message: '文件在预览之后又被修改过。' } });
+    const api = createApi({ token: 't' });
+    const error = await api.apply('plan-1').catch((cause: unknown) => cause);
+    expect(error).toBeInstanceOf(ApiError);
+    expect((error as ApiError).status).toBe(409);
+    expect((error as ApiError).code).toBe('PLAN_STALE');
+    expect((error as ApiError).message).toBe('文件在预览之后又被修改过。');
+  });
+
+  it('错误响应缺少字段时有兜底文案，不会得到 undefined', async () => {
+    mockFetch({ status: 500, body: {} });
+    const api = createApi({ token: 't' });
+    const error = (await api.status().catch((cause: unknown) => cause)) as ApiError;
+    expect(error.code).toBe('HTTP_ERROR');
+    expect(error.message).toBe('请求失败');
+  });
+
+  it('搜索关键词做 URL 编码，中文与特殊字符不会破坏查询串', async () => {
+    const calls = mockFetch({ body: { query: 'a&b=c', hits: [] } });
+    const api = createApi({ token: 't' });
+    await api.search('a&b=c');
+    expect(calls[0]?.url).toBe('/api/search?q=a%26b%3Dc');
+  });
+
+  it('页面 key 与计划 id 做 URL 编码', async () => {
+    const calls = mockFetch({ body: {} });
+    const api = createApi({ token: 't' });
+    await api.page('缓存/策略');
+    await api.apply('id with space');
+    expect(calls[0]?.url).toBe('/api/pages/%E7%BC%93%E5%AD%98%2F%E7%AD%96%E7%95%A5');
+    expect(calls[1]?.url).toBe('/api/plans/id%20with%20space/apply');
+  });
+
+  it('baseUrl 被前置到每个请求', async () => {
+    const calls = mockFetch({ body: {} });
+    const api = createApi({ token: 't', baseUrl: 'http://127.0.0.1:7420' });
+    await api.status();
+    expect(calls[0]?.url).toBe('http://127.0.0.1:7420/api/status');
+  });
+
+  it('裁决请求体是可序列化 JSON', async () => {
+    const calls = mockFetch({ body: {} });
+    const api = createApi({ token: 't' });
+    await api.adjudicate('issue-1', 'mute', '稍后再看');
+    expect(calls[0]?.url).toBe('/api/issues/issue-1/adjudicate');
+    expect(JSON.parse(String(calls[0]?.init.body))).toEqual({ decision: 'mute', note: '稍后再看' });
+  });
+
+  it('应用变更显式携带确认标记', async () => {
+    const calls = mockFetch({ body: {} });
+    const api = createApi({ token: 't' });
+    await api.apply('p1');
+    expect(JSON.parse(String(calls[0]?.init.body))).toEqual({ confirm: true });
+  });
+});

@@ -1,0 +1,101 @@
+import { z } from 'zod';
+import { LintWikiError } from '../errors/codes.js';
+
+const pathField = z
+  .string()
+  .min(1, '路径不能为空')
+  .refine((value) => value.trim().length > 0, '路径不能只有空白');
+
+/** 区块 key 会成为标记的一部分，限制为小写 slug 以免解析歧义。 */
+const blockKeySchema = z
+  .string()
+  .regex(/^[a-z0-9][a-z0-9-]*$/, '区块 key 只能使用小写字母、数字和连字符，且不能以连字符开头');
+
+/** 页面相对路径：禁止绝对路径与目录逃逸。 */
+const relativePagePath = z
+  .string()
+  .min(1)
+  .refine((value) => !value.startsWith('/') && !value.startsWith('\\'), '页面路径必须是相对路径')
+  .refine((value) => !/^[a-zA-Z]:/.test(value), '页面路径不能包含盘符')
+  .refine((value) => !value.split(/[\\/]/).includes('..'), '页面路径不能跳出 Wiki 目录');
+
+const providerSchema = z.enum(['local-deterministic', 'openai', 'anthropic', 'ollama']);
+
+export const pageMappingSchema = z
+  .object({
+    strategy: z.enum(['frontmatter', 'directory', 'explicit']).default('frontmatter'),
+    frontmatterKey: z.string().min(1).default('wiki_page'),
+    explicit: z.record(z.string(), relativePagePath).default({}),
+  })
+  .strict()
+  .default({});
+
+export const providersSchema = z
+  .object({
+    default: providerSchema.default('local-deterministic'),
+    model: z.string().min(1).optional(),
+    baseUrl: z.string().url().optional(),
+  })
+  .strict()
+  .superRefine((value, ctx) => {
+    const needsModel = value.default !== 'local-deterministic';
+    if (needsModel && !value.model) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['model'],
+        message: `使用 ${value.default} 时必须指定 model，避免运行到一半才失败`,
+      });
+    }
+  });
+
+export const configSchema = z
+  .object({
+    version: z.literal(1).default(1),
+    sources: pathField,
+    wiki: pathField,
+    ignore: z.array(z.string().min(1)).default([]),
+    blockKeys: z
+      .array(blockKeySchema)
+      .min(1)
+      .default(['summary', 'entries'])
+      .refine((keys) => new Set(keys).size === keys.length, '区块 key 不能重复'),
+    pageMapping: pageMappingSchema,
+    providers: providersSchema.default({ default: 'local-deterministic' }),
+    batch: z
+      .object({
+        /** 首次导入是"创建尚不存在的页面"，需分批以免一次性长任务失败。 */
+        maxPagesPerBatch: z.number().int().min(1).max(200).default(20),
+        /** 超过该估算成本必须先获得用户确认。 */
+        confirmAboveTokens: z.number().int().min(0).default(50_000),
+      })
+      .strict()
+      .default({ maxPagesPerBatch: 20, confirmAboveTokens: 50_000 }),
+  })
+  .strict();
+
+export type LintWikiConfig = z.infer<typeof configSchema>;
+export type ProviderName = z.infer<typeof providerSchema>;
+
+/**
+ * 默认配置不包含任何密钥，也不要求网络。
+ * 纲领 B3：无模型 key 时也必须能产出可读 Wiki。
+ */
+export const DEFAULT_CONFIG: LintWikiConfig = configSchema.parse({
+  sources: 'sources',
+  wiki: 'wiki',
+});
+
+export function parseConfig(input: unknown): LintWikiConfig {
+  const result = configSchema.safeParse(input);
+  if (!result.success) {
+    const first = result.error.issues[0];
+    throw new LintWikiError('CONFIG_INVALID', {
+      details: {
+        path: first?.path.join('.') ?? '',
+        reason: first?.message ?? '未知问题',
+        issueCount: result.error.issues.length,
+      },
+    });
+  }
+  return result.data;
+}

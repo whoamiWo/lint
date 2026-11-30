@@ -1,0 +1,138 @@
+/**
+ * 绿色包「干净环境」验证。
+ *
+ * 目标：证明发布目录不依赖仓库 node_modules、不依赖系统 PATH 里的 Node/pnpm，
+ * 且运行不会把产物写回仓库。
+ *
+ * 做法：
+ * 1. 把 dist-portable 复制到系统临时目录（不含任何工作区）；
+ * 2. 用绝对路径调用包内 node.exe，PATH 只保留 Windows 系统目录；
+ * 3. 跑一遍真实用户路径：--version → serve --self-check → preview → apply → search → issues；
+ * 4. 检查 bundle 里不含仓库绝对路径；
+ * 5. 删掉 index.sqlite 后按恢复手册重建，确认搜索仍可用。
+ *
+ * 平台：Windows x64（P0 目标）。
+ */
+import { spawnSync } from 'node:child_process';
+import { cp, mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const here = dirname(fileURLToPath(import.meta.url));
+const root = resolve(here, '../..');
+const sourceDir = join(root, 'dist-portable');
+
+/** 只留系统目录：不暴露任何 node/npm/pnpm 安装位置。 */
+function cleanEnv() {
+  const systemRoot = process.env.SystemRoot ?? 'C:\\Windows';
+  const path = `${systemRoot}\\System32`;
+  const env = { ...process.env, PATH: path, Path: path };
+  delete env.NODE_OPTIONS;
+  delete env.npm_config_prefix;
+  return env;
+}
+
+function run(dir, args) {
+  const result = spawnSync(join(dir, 'node.exe'), [join(dir, 'lintwiki.mjs'), ...args], {
+    encoding: 'utf8',
+    env: cleanEnv(),
+  });
+  return { code: result.status ?? 1, stdout: result.stdout ?? '', stderr: result.stderr ?? '' };
+}
+
+function expectOk(result, label) {
+  if (result.code !== 0) {
+    throw new Error(`${label} 失败（退出码 ${result.code}）：\n${result.stdout}\n${result.stderr}`);
+  }
+  return result.stdout;
+}
+
+function assert(condition, message) {
+  if (!condition) throw new Error(message);
+}
+
+async function main() {
+  assert(existsSync(join(sourceDir, 'lintwiki.mjs')), '缺少 dist-portable/lintwiki.mjs，请先运行打包脚本。');
+  assert(existsSync(join(sourceDir, 'node.exe')), '缺少 dist-portable/node.exe。');
+
+  const work = join(tmpdir(), `lintwiki-verify-${process.pid}-${Date.now()}`);
+  const appDir = join(work, 'app');
+  const workspace = join(work, 'wiki-work');
+  const report = [];
+
+  try {
+    await mkdir(appDir, { recursive: true });
+    // 只复制发布内容：不带工作区残留。
+    for (const entry of await readdir(sourceDir)) {
+      if (entry === 'LintWiki-Workspace') continue;
+      await cp(join(sourceDir, entry), join(appDir, entry), { recursive: true });
+    }
+    assert(!existsSync(join(appDir, 'LintWiki-Workspace')), '复制后仍存在工作区目录');
+
+    const bundle = await readFile(join(appDir, 'lintwiki.mjs'), 'utf8');
+    for (const needle of [root, root.replaceAll('\\', '/')]) {
+      assert(!bundle.includes(needle), `bundle 泄漏仓库绝对路径：${needle}`);
+    }
+    report.push(['bundle 无仓库路径', '通过']);
+
+    const version = expectOk(run(appDir, ['--version']), '--version').trim();
+    report.push(['--version（无系统 Node）', version]);
+
+    await mkdir(join(workspace, '.lintwiki'), { recursive: true });
+    await mkdir(join(workspace, 'sources'), { recursive: true });
+    await mkdir(join(workspace, 'wiki'), { recursive: true });
+    await writeFile(
+      join(workspace, '.lintwiki', 'config.json'),
+      JSON.stringify({ sources: 'sources', wiki: 'wiki', pageMapping: { strategy: 'directory' } }),
+    );
+    await writeFile(join(workspace, 'sources', 'cache.md'), '# 缓存策略\n\n## 要点\n- Redis 缓存十分钟过期。\n');
+
+    const selfCheck = expectOk(run(appDir, ['serve', '--self-check', '--root', workspace]), 'serve --self-check');
+    assert(selfCheck.includes('自检通过'), `serve --self-check 输出不含「自检通过」：\n${selfCheck}`);
+    report.push(['serve --self-check', '通过']);
+
+    const plan = JSON.parse(expectOk(run(appDir, ['preview', '--json', '--root', workspace]), 'preview'));
+    assert(plan.pages.length === 1, `preview 页面数 ${plan.pages.length}，预期 1`);
+    report.push(['preview', `${plan.pages[0].pageKey} / ${plan.estimate.estimatedTokens} tokens`]);
+
+    const applyResult = run(appDir, ['apply', '--root', workspace]);
+    // apply 在有 Error 级问题时退出码为 1，这里只要页面真的写出来了就继续。
+    const pagePath = join(workspace, 'wiki', `${plan.pages[0].pageKey}.md`);
+    assert(existsSync(pagePath), `apply 后未生成页面：${pagePath}\n${applyResult.stdout}${applyResult.stderr}`);
+    assert(applyResult.code === 0, `apply 退出码 ${applyResult.code}：\n${applyResult.stdout}`);
+    report.push(['apply', '已生成页面']);
+
+    const search = JSON.parse(expectOk(run(appDir, ['search', '缓存', '--json', '--root', workspace]), 'search'));
+    assert(search.hits.length > 0, '搜索「缓存」无结果');
+    report.push(['search 中文', `${search.hits.length} 条`]);
+
+    const issues = JSON.parse(expectOk(run(appDir, ['issues', '--json', '--root', workspace]), 'issues'));
+    report.push(['issues', `${issues.length} 条`]);
+
+    const again = JSON.parse(expectOk(run(appDir, ['preview', '--json', '--root', workspace]), '二次 preview'));
+    const blockActions = again.pages.flatMap((page) => page.blocks.map((block) => block.action));
+    assert(blockActions.every((action) => action === 'noop'), `二次 preview 非幂等：${blockActions.join(', ')}`);
+    report.push(['二次 preview 幂等', '通过']);
+
+    // 按 recovery.md：删除索引后重新 preview + apply 即可重建。
+    await rm(join(workspace, '.lintwiki', 'index.sqlite'), { force: true });
+    expectOk(run(appDir, ['preview', '--json', '--root', workspace]), '删库后 preview');
+    expectOk(run(appDir, ['apply', '--root', workspace]), '删库后 apply');
+    const rebuilt = JSON.parse(expectOk(run(appDir, ['search', '缓存', '--json', '--root', workspace]), '删库后 search'));
+    assert(rebuilt.hits.length > 0, '删库重建后搜索无结果');
+    report.push(['删索引后重建', '通过']);
+
+    console.log('\n绿色包干净环境验证：');
+    for (const [name, value] of report) console.log(`  ${name}: ${value}`);
+    console.log('\n全部通过。');
+  } finally {
+    await rm(work, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }).catch(() => undefined);
+  }
+}
+
+void main().catch((error) => {
+  console.error('验证失败：', error instanceof Error ? error.message : error);
+  process.exitCode = 1;
+});

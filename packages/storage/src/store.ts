@@ -1,0 +1,454 @@
+import type {
+  BlockProvenanceRecord,
+  BlockSnapshot,
+  ClaimRecord,
+  LintIssueRecord,
+  LintIssueStatus,
+  NewLintIssue,
+  PageSnapshot,
+  PersistedPlan,
+  RunSnapshot,
+  RunStatus,
+  SourceSnapshot,
+  StorePort,
+} from '@lintwiki/core/ports/store';
+import { randomUUID } from 'node:crypto';
+import { mkdirSync } from 'node:fs';
+import { dirname } from 'node:path';
+import { NodeSqliteDatabase } from './db/node-sqlite.js';
+import { MIGRATIONS, SCHEMA_VERSION } from './schema.js';
+import { LintWikiError } from '@lintwiki/core';
+import { spaceCjk } from '@lintwiki/core/search/tokenize';
+
+interface Row extends Record<string, unknown> {}
+
+function asSource(row: Row): SourceSnapshot {
+  return {
+    path: String(row.path),
+    contentHash: String(row.content_hash),
+    size: Number(row.size),
+    mtimeMs: Number(row.mtime_ms),
+    title: row.title === null ? null : String(row.title),
+    pageKey: row.page_key === null ? null : String(row.page_key),
+  };
+}
+
+function asPage(row: Row): PageSnapshot {
+  return {
+    pageKey: String(row.page_key),
+    path: String(row.path),
+    contentHash: String(row.content_hash),
+    updatedAt: String(row.updated_at),
+  };
+}
+
+function asBlock(row: Row): BlockSnapshot {
+  return {
+    pageKey: String(row.page_key),
+    blockKey: String(row.block_key),
+    contentHash: String(row.content_hash),
+  };
+}
+
+function asRun(row: Row): RunSnapshot {
+  return {
+    id: String(row.id),
+    mode: row.mode === 'scan' ? 'scan' : row.mode === 'plan' ? 'plan' : 'apply',
+    startedAt: String(row.started_at),
+    finishedAt: row.finished_at === null ? null : String(row.finished_at),
+    status: row.status === 'success' || row.status === 'failed' ? row.status : 'running',
+    summary: JSON.parse(String(row.summary)) as Record<string, unknown>,
+  };
+}
+
+function asPlan(row: Row): PersistedPlan {
+  const status = row.status === 'applied' || row.status === 'stale' ? row.status : 'planned';
+  return {
+    id: String(row.id),
+    createdAt: String(row.created_at),
+    inputsHash: String(row.inputs_hash),
+    status,
+    json: String(row.plan_json),
+  };
+}
+
+function asIssue(row: Row): LintIssueRecord {
+  const severity = row.severity === 'error' || row.severity === 'warning' ? row.severity : 'info';
+  const status: LintIssueStatus =
+    row.status === 'muted' || row.status === 'resolved' ? row.status : 'open';
+  return {
+    id: String(row.id),
+    ruleId: String(row.rule_id),
+    severity,
+    status,
+    fingerprint: String(row.fingerprint),
+    pageKey: String(row.page_key),
+    blockKey: row.block_key === null ? null : String(row.block_key),
+    sourcePath: row.source_path === null ? null : String(row.source_path),
+    line: Number(row.line),
+    message: String(row.message),
+    hint: String(row.hint),
+    evidence: String(row.evidence),
+    firstSeenAt: String(row.first_seen_at),
+    lastSeenAt: String(row.last_seen_at),
+    resolvedAt: row.resolved_at === null ? null : String(row.resolved_at),
+  };
+}
+
+export interface SqliteStoreOptions {
+  filename: string;
+}
+
+export class SqliteStore implements StorePort {
+  readonly #db: NodeSqliteDatabase;
+
+  constructor(options: SqliteStoreOptions) {
+    if (options.filename !== ':memory:') mkdirSync(dirname(options.filename), { recursive: true });
+    this.#db = new NodeSqliteDatabase(options.filename);
+    this.#migrateSync();
+  }
+
+  #migrateSync(): void {
+    const hasMeta = this.#db.getSync<Row>(
+      "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'meta'",
+    );
+    const current = hasMeta
+      ? Number(this.#db.getSync<Row>("SELECT value FROM meta WHERE key = 'schema_version'")?.value ?? 0)
+      : 0;
+    if (!Number.isInteger(current) || current < 0) {
+      throw new LintWikiError('DB_ERROR', { details: { reason: 'schema_version 无效。' } });
+    }
+    if (current > SCHEMA_VERSION) {
+      throw new LintWikiError('DB_ERROR', {
+        details: { reason: '数据库由更新版本创建。', databaseVersion: current, supportedVersion: SCHEMA_VERSION },
+        detailMessage: '数据库由更新版本创建。',
+      });
+    }
+    for (const migration of MIGRATIONS) {
+      if (migration.version <= current) continue;
+      this.#db.execSync('BEGIN');
+      try {
+        for (const sql of migration.sql) this.#db.execSync(sql);
+        this.#db.runSync(
+          "INSERT INTO meta(key, value) VALUES ('schema_version', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+          [String(migration.version)],
+        );
+        this.#db.execSync('COMMIT');
+      } catch (error) {
+        this.#db.execSync('ROLLBACK');
+        throw error;
+      }
+    }
+  }
+
+  async getSchemaVersion(): Promise<number> {
+    const row = this.#db.getSync<Row>("SELECT value FROM meta WHERE key = 'schema_version'");
+    return Number(row?.value ?? 0);
+  }
+
+  async getSource(path: string): Promise<SourceSnapshot | undefined> {
+    const row = this.#db.getSync<Row>('SELECT * FROM sources WHERE path = ?', [path]);
+    return row ? asSource(row) : undefined;
+  }
+
+  async listSources(): Promise<SourceSnapshot[]> {
+    return this.#db.allSync<Row>('SELECT * FROM sources ORDER BY path').map(asSource);
+  }
+
+  async upsertSource(source: SourceSnapshot): Promise<void> {
+    this.#db.runSync(
+      `INSERT INTO sources(path, content_hash, size, mtime_ms, title, page_key)
+       VALUES (?, ?, ?, ?, ?, ?)
+       ON CONFLICT(path) DO UPDATE SET content_hash=excluded.content_hash, size=excluded.size,
+         mtime_ms=excluded.mtime_ms, title=excluded.title, page_key=excluded.page_key`,
+      [source.path, source.contentHash, source.size, source.mtimeMs, source.title, source.pageKey],
+    );
+  }
+
+  async deleteSource(path: string): Promise<void> {
+    this.#db.runSync('DELETE FROM sources WHERE path = ?', [path]);
+  }
+
+  async getPage(pageKey: string): Promise<PageSnapshot | undefined> {
+    const row = this.#db.getSync<Row>('SELECT * FROM pages WHERE page_key = ?', [pageKey]);
+    return row ? asPage(row) : undefined;
+  }
+
+  async upsertPage(page: PageSnapshot): Promise<void> {
+    this.#db.runSync(
+      `INSERT INTO pages(page_key, path, content_hash, updated_at) VALUES (?, ?, ?, ?)
+       ON CONFLICT(page_key) DO UPDATE SET path=excluded.path, content_hash=excluded.content_hash, updated_at=excluded.updated_at`,
+      [page.pageKey, page.path, page.contentHash, page.updatedAt],
+    );
+  }
+
+  async listPages(): Promise<PageSnapshot[]> {
+    return this.#db.allSync<Row>('SELECT * FROM pages ORDER BY page_key').map(asPage);
+  }
+
+  async upsertBlock(block: BlockSnapshot): Promise<void> {
+    this.#db.runSync(
+      `INSERT INTO blocks(page_key, block_key, content_hash) VALUES (?, ?, ?)
+       ON CONFLICT(page_key, block_key) DO UPDATE SET content_hash=excluded.content_hash`,
+      [block.pageKey, block.blockKey, block.contentHash],
+    );
+  }
+
+  async listBlocks(pageKey: string): Promise<BlockSnapshot[]> {
+    return this.#db
+      .allSync<Row>('SELECT * FROM blocks WHERE page_key = ? ORDER BY block_key', [pageKey])
+      .map(asBlock);
+  }
+
+  async upsertProvenance(record: BlockProvenanceRecord): Promise<void> {
+    this.#db.runSync(
+      `INSERT INTO block_provenance(page_key, block_key, provider, model, prompt_version, input_hash,
+         input_tokens, output_tokens, estimated_cost_usd, generated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(page_key, block_key) DO UPDATE SET provider=excluded.provider, model=excluded.model,
+         prompt_version=excluded.prompt_version, input_hash=excluded.input_hash, input_tokens=excluded.input_tokens,
+         output_tokens=excluded.output_tokens, estimated_cost_usd=excluded.estimated_cost_usd, generated_at=excluded.generated_at`,
+      [record.pageKey, record.blockKey, record.provider, record.model, record.promptVersion, record.inputHash,
+        record.inputTokens, record.outputTokens, record.estimatedCostUsd, record.generatedAt],
+    );
+  }
+
+  async listProvenance(pageKey: string): Promise<BlockProvenanceRecord[]> {
+    const rows = this.#db.allSync<Row>('SELECT * FROM block_provenance WHERE page_key = ? ORDER BY block_key', [pageKey]);
+    return rows.map((row) => ({
+      pageKey: String(row.page_key), blockKey: String(row.block_key), provider: String(row.provider),
+      model: row.model === null ? null : String(row.model), promptVersion: String(row.prompt_version),
+      inputHash: String(row.input_hash), inputTokens: Number(row.input_tokens), outputTokens: Number(row.output_tokens),
+      estimatedCostUsd: Number(row.estimated_cost_usd), generatedAt: String(row.generated_at),
+    }));
+  }
+
+  async upsertClaims(pageKey: string, blockKey: string, claims: readonly ClaimRecord[]): Promise<void> {
+    for (const claim of claims) {
+      this.#db.runSync(
+        `INSERT INTO claims(claim_key, page_key, block_key, text, source_path, start_line, end_line,
+           provider, source_hash, confidence, created_at, subject, predicate, object)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(claim_key) DO UPDATE SET page_key=excluded.page_key, block_key=excluded.block_key,
+           text=excluded.text, source_path=excluded.source_path, start_line=excluded.start_line,
+           end_line=excluded.end_line, provider=excluded.provider, source_hash=excluded.source_hash,
+           confidence=excluded.confidence, created_at=excluded.created_at, subject=excluded.subject,
+           predicate=excluded.predicate, object=excluded.object`,
+        [claim.claimKey, pageKey, blockKey, claim.text, claim.sourcePath, claim.startLine, claim.endLine,
+          claim.provider, claim.sourceHash, claim.confidence, claim.createdAt,
+          claim.subject, claim.predicate, claim.object],
+      );
+    }
+  }
+
+  async listClaims(pageKey: string): Promise<ClaimRecord[]> {
+    const rows = this.#db.allSync<Row>('SELECT * FROM claims WHERE page_key = ? ORDER BY start_line, claim_key', [pageKey]);
+    return rows.map((row) => ({
+      claimKey: String(row.claim_key), pageKey: String(row.page_key), blockKey: String(row.block_key),
+      text: String(row.text), sourcePath: String(row.source_path), startLine: Number(row.start_line),
+      endLine: Number(row.end_line), provider: String(row.provider), sourceHash: String(row.source_hash),
+      confidence: row.confidence === null ? null : Number(row.confidence), createdAt: String(row.created_at),
+      subject: String(row.subject ?? ''), predicate: String(row.predicate ?? ''), object: String(row.object ?? ''),
+    }));
+  }
+
+  async listAllClaims(): Promise<ClaimRecord[]> {
+    const rows = this.#db.allSync<Row>('SELECT * FROM claims ORDER BY page_key, start_line, claim_key');
+    return rows.map((row) => ({
+      claimKey: String(row.claim_key), pageKey: String(row.page_key), blockKey: String(row.block_key),
+      text: String(row.text), sourcePath: String(row.source_path), startLine: Number(row.start_line),
+      endLine: Number(row.end_line), provider: String(row.provider), sourceHash: String(row.source_hash),
+      confidence: row.confidence === null ? null : Number(row.confidence), createdAt: String(row.created_at),
+      subject: String(row.subject ?? ''), predicate: String(row.predicate ?? ''), object: String(row.object ?? ''),
+    }));
+  }
+
+  async indexPageText(pageKey: string, path: string, raw: string): Promise<void> {
+    this.#db.runSync('DELETE FROM page_fts WHERE page_key = ?', [pageKey]);
+    this.#db.runSync('INSERT INTO page_fts(page_key, body, raw) VALUES (?, ?, ?)', [pageKey, spaceCjk(raw), raw]);
+  }
+
+  async searchPages(matchQuery: string, limit = 50): Promise<import('@lintwiki/core/ports/store').SearchDocMatch[]> {
+    const rows = this.#db.allSync<Row>(
+      'SELECT page_fts.page_key, pages.path, page_fts.raw, bm25(page_fts) AS score FROM page_fts JOIN pages ON pages.page_key = page_fts.page_key WHERE page_fts MATCH ? ORDER BY score LIMIT ?',
+      [matchQuery, Math.max(1, Math.min(limit, 200))],
+    );
+    return rows.map((row) => ({
+      pageKey: String(row.page_key),
+      path: String(row.path),
+      raw: String(row.raw),
+      score: Number(row.score),
+    }));
+  }
+
+  async rebuildSearchIndex(entries: readonly { pageKey: string; path: string; raw: string }[]): Promise<void> {
+    this.#db.execSync('DELETE FROM page_fts');
+    for (const entry of entries) {
+      this.#db.runSync('INSERT INTO page_fts(page_key, body, raw) VALUES (?, ?, ?)', [entry.pageKey, spaceCjk(entry.raw), entry.raw]);
+    }
+  }
+
+  async startRun(run: RunSnapshot): Promise<void> {
+    this.#db.runSync(
+      'INSERT INTO runs(id, mode, started_at, finished_at, status, summary) VALUES (?, ?, ?, ?, ?, ?)',
+      [run.id, run.mode, run.startedAt, run.finishedAt, run.status, JSON.stringify(run.summary)],
+    );
+  }
+
+  async finishRun(id: string, status: RunStatus, summary: Record<string, unknown>): Promise<void> {
+    this.#db.runSync(
+      'UPDATE runs SET finished_at = ?, status = ?, summary = ? WHERE id = ?',
+      [new Date().toISOString(), status, JSON.stringify(summary), id],
+    );
+  }
+
+  async listRuns(limit = 50): Promise<RunSnapshot[]> {
+    return this.#db
+      .allSync<Row>('SELECT * FROM runs ORDER BY started_at DESC LIMIT ?', [limit])
+      .map(asRun);
+  }
+
+  async savePlan(plan: PersistedPlan): Promise<void> {
+    this.#db.runSync(
+      `INSERT INTO plans(id, created_at, inputs_hash, status, plan_json) VALUES (?, ?, ?, ?, ?)
+       ON CONFLICT(id) DO UPDATE SET created_at=excluded.created_at, inputs_hash=excluded.inputs_hash,
+         status=excluded.status, plan_json=excluded.plan_json`,
+      [plan.id, plan.createdAt, plan.inputsHash, plan.status, plan.json],
+    );
+  }
+
+  async getPlan(id: string): Promise<PersistedPlan | undefined> {
+    const row = this.#db.getSync<Row>('SELECT * FROM plans WHERE id = ?', [id]);
+    return row ? asPlan(row) : undefined;
+  }
+
+  async listPlans(limit = 20): Promise<PersistedPlan[]> {
+    return this.#db
+      .allSync<Row>('SELECT * FROM plans ORDER BY created_at DESC LIMIT ?', [limit])
+      .map(asPlan);
+  }
+
+  async updatePlanStatus(id: string, status: PersistedPlan['status']): Promise<void> {
+    this.#db.runSync('UPDATE plans SET status = ? WHERE id = ?', [status, id]);
+  }
+
+  async syncIssues(
+    pageKey: string,
+    issues: readonly NewLintIssue[],
+    seenAt: string,
+  ): Promise<{ created: number; reopened: number }> {
+    let created = 0;
+    let reopened = 0;
+
+    for (const issue of issues) {
+      const existing = this.#db.getSync<Row>('SELECT * FROM lint_issues WHERE fingerprint = ?', [
+        issue.fingerprint,
+      ]);
+      if (existing === undefined) {
+        this.#db.runSync(
+          `INSERT INTO lint_issues(id, rule_id, severity, status, fingerprint, page_key, block_key,
+             source_path, line, message, hint, evidence, first_seen_at, last_seen_at, resolved_at)
+           VALUES (?, ?, ?, 'open', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)`,
+          [
+            randomUUID(),
+            issue.ruleId,
+            issue.severity,
+            issue.fingerprint,
+            issue.pageKey,
+            issue.blockKey,
+            issue.sourcePath,
+            issue.line,
+            issue.message,
+            issue.hint,
+            issue.evidence,
+            seenAt,
+            seenAt,
+          ],
+        );
+        created += 1;
+        continue;
+      }
+
+      const wasResolved = existing.status === 'resolved';
+      const isMuted = existing.status === 'muted';
+      this.#db.runSync(
+        `UPDATE lint_issues
+           SET last_seen_at = ?, line = ?, message = ?, hint = ?, evidence = ?, block_key = ?, source_path = ?,
+               status = CASE WHEN status = 'muted' THEN 'muted' ELSE 'open' END,
+               resolved_at = CASE WHEN status = 'muted' THEN resolved_at ELSE NULL END
+         WHERE fingerprint = ?`,
+        [
+          seenAt,
+          issue.line,
+          issue.message,
+          issue.hint,
+          issue.evidence,
+          issue.blockKey,
+          issue.sourcePath,
+          issue.fingerprint,
+        ],
+      );
+      if (wasResolved && !isMuted) reopened += 1;
+    }
+
+    void pageKey;
+    return { created, reopened };
+  }
+
+  async resolveMissingIssues(
+    pageKey: string,
+    fingerprints: readonly string[],
+    resolvedAt: string,
+  ): Promise<number> {
+    const placeholders = fingerprints.map(() => '?').join(',');
+    const sql =
+      fingerprints.length === 0
+        ? `UPDATE lint_issues SET status = 'resolved', resolved_at = ? WHERE page_key = ? AND status = 'open'`
+        : `UPDATE lint_issues SET status = 'resolved', resolved_at = ? WHERE page_key = ? AND status = 'open' AND fingerprint NOT IN (${placeholders})`;
+    const before = this.#db.getSync<Row>(
+      `SELECT COUNT(*) AS count FROM lint_issues WHERE page_key = ? AND status = 'open'`,
+      [pageKey],
+    );
+    this.#db.runSync(sql, [resolvedAt, pageKey, ...fingerprints]);
+    const after = this.#db.getSync<Row>(
+      `SELECT COUNT(*) AS count FROM lint_issues WHERE page_key = ? AND status = 'open'`,
+      [pageKey],
+    );
+    return Math.max(0, Number(before?.count ?? 0) - Number(after?.count ?? 0));
+  }
+
+  async listIssues(filter: { pageKey?: string; status?: LintIssueStatus } = {}): Promise<LintIssueRecord[]> {
+    const clauses: string[] = [];
+    const parameters: unknown[] = [];
+    if (filter.pageKey !== undefined) {
+      clauses.push('page_key = ?');
+      parameters.push(filter.pageKey);
+    }
+    if (filter.status !== undefined) {
+      clauses.push('status = ?');
+      parameters.push(filter.status);
+    }
+    const where = clauses.length > 0 ? `WHERE ${clauses.join(' AND ')}` : '';
+    return this.#db
+      .allSync<Row>(`SELECT * FROM lint_issues ${where} ORDER BY page_key, line`, parameters)
+      .map(asIssue);
+  }
+
+  async getIssue(id: string): Promise<LintIssueRecord | undefined> {
+    const row = this.#db.getSync<Row>('SELECT * FROM lint_issues WHERE id = ?', [id]);
+    return row ? asIssue(row) : undefined;
+  }
+
+  async setIssueStatus(id: string, status: LintIssueStatus): Promise<void> {
+    this.#db.runSync(
+      'UPDATE lint_issues SET status = ?, resolved_at = CASE WHEN ? = \'resolved\' THEN ? ELSE NULL END WHERE id = ?',
+      [status, status, new Date().toISOString(), id],
+    );
+  }
+
+  async close(): Promise<void> {
+    await this.#db.close();
+  }
+}
+
+export { SCHEMA_VERSION } from './schema.js';
