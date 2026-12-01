@@ -12,7 +12,7 @@
 | `lintwiki.mjs` | 全部逻辑（约 420 KB） |
 | `web/` | 界面静态资源 |
 | `LintWiki.cmd` | 双击启动：创建工作区并打开浏览器 |
-| `自检.cmd` | 双击自检：检查运行时、SQLite、Web 资源 |
+| `SelfCheck.cmd` | 双击自检：检查运行时、SQLite、Web 资源（只读，不改文件） |
 
 ## 首次使用
 
@@ -139,7 +139,9 @@ corepack pnpm verify:portable
 ## 已知限制
 
 - 仅 Windows x64；macOS/Linux 未验证。
-- 绿色包约 82 MB，未做单 exe 打包。
+- 绿色包原始约 82 MB，发布 ZIP 约 31 MB，未做单 exe 打包。
+- 发布 ZIP 内的文件名一律用 ASCII（`LintWiki.cmd`、`SelfCheck.cmd`）：
+  ZIP 里的中文文件名在不同解压工具下会变成乱码，文件名保持 ASCII 最稳。
 - 浏览器自动打开在部分受限环境会失败，此时手动复制地址。
 - 服务只监听 `127.0.0.1`，不提供局域网访问。
 - 页面详情仍支持通过 pageKey 定位；顶部搜索框可按关键词搜索已编译的 Wiki 页面。

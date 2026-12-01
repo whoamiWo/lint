@@ -46,6 +46,7 @@ async function main() {
     [
       '@echo off',
       'setlocal',
+      'chcp 65001 >nul',
       'cd /d "%~dp0"',
       'if not exist "LintWiki-Workspace" mkdir "LintWiki-Workspace"',
       '"%~dp0node.exe" "%~dp0lintwiki.mjs" serve --root "%~dp0LintWiki-Workspace" --web-root "%~dp0web" %*',
@@ -55,12 +56,17 @@ async function main() {
     'utf8',
   );
 
+  // 文件名用 ASCII：ZIP 内的中文文件名依赖 UTF-8 标志位，
+  // 不同解压工具（Info-ZIP、部分第三方压缩软件）会当成本地代码页解析，
+  // 解压后变成「Þ笵úÇ.cmd」这类乱码文件。内容仍是中文，不影响使用。
   await writeFile(
-    join(outDir, '自检.cmd'),
+    join(outDir, 'SelfCheck.cmd'),
     [
       '@echo off',
       'setlocal',
+      'chcp 65001 >nul',
       'cd /d "%~dp0"',
+      'echo LintWiki 自检（只读，不会修改你的文件）',
       '"%~dp0node.exe" "%~dp0lintwiki.mjs" serve --self-check --root "%~dp0LintWiki-Workspace" --web-root "%~dp0web"',
       'pause',
       '',

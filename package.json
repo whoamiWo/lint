@@ -17,7 +17,8 @@
     "fixture": "tsx tools/fixture-gen.ts",
     "build:portable": "node tools/spike-package/build-portable.mjs",
     "verify:portable": "node tools/release/verify-portable.mjs",
-    "check": "tsc -p tsconfig.typecheck.json --noEmit && depcruise --config .dependency-cruiser.cjs packages apps && vitest run"
+    "check": "tsc -p tsconfig.typecheck.json --noEmit && depcruise --config .dependency-cruiser.cjs packages apps && vitest run",
+    "release:zip": "node tools/release/make-zip.mjs"
   },
   "pnpm": {
     "onlyBuiltDependencies": [
