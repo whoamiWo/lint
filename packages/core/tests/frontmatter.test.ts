@@ -60,3 +60,25 @@ describe('frontmatter 解析', () => {
     expect(result.body).toBe(raw);
   });
 });
+
+describe('BOM 文件', () => {
+  it('带 UTF-8 BOM 的文件也能解析 frontmatter', () => {
+    // Windows 记事本/部分编辑器保存会带 BOM。
+    // 回归：早期 return 在剥离 BOM 之前，带 BOM 的文件整段 frontmatter 被丢弃，
+    // frontmatter 策略下所有来源都被判 unmapped。
+    const raw = '\uFEFF' + ['---', 'wiki_page: topics/cache', '---', '# 正文'].join('\n');
+    const result = parseFrontmatter(raw);
+
+    expect(result.data.wiki_page).toBe('topics/cache');
+    expect(result.body).toBe('# 正文');
+    expect(result.closed).toBe(true);
+  });
+
+  it('带 BOM 的未闭合 frontmatter 不误当元数据', () => {
+    const raw = '\uFEFF---\nwiki_page: topics/cache\n# 正文没有结束标记';
+    const result = parseFrontmatter(raw);
+    expect(result.closed).toBe(false);
+    expect(result.body).toBe(raw);
+    expect(result.data).toEqual({});
+  });
+});

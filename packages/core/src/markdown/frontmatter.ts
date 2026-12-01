@@ -41,10 +41,12 @@ function normalizeValue(raw: string): string {
 }
 
 export function parseFrontmatter(raw: string): FrontmatterResult {
-  const empty: FrontmatterResult = { data: {}, body: raw, bodyStartLine: 1, closed: false };
-  if (!raw.startsWith('---')) return empty;
-
+  // 先剥 BOM 再判断：Windows 记事本等保存的文件以 BOM 开头，
+  // 若不先剥离，`startsWith('---')` 会失败，整段元数据被当成正文丢弃。
   const frontmatterInput = raw.startsWith('\uFEFF') ? raw.slice(1) : raw;
+  const empty: FrontmatterResult = { data: {}, body: raw, bodyStartLine: 1, closed: false };
+  if (!frontmatterInput.startsWith('---')) return empty;
+
   const lines = frontmatterInput.split(/\r?\n/);
   if (lines.length < 2 || !DELIMITER.test(lines[0] ?? '')) return empty;
 
