@@ -9,8 +9,12 @@
 
 | 文件 | 说明 |
 |---|---|
-| `LintWiki-0.3.0-windows-x64.zip` | 31 MB，解压即用，自带 Node 运行时 |
+| `LintWiki-0.3.0-windows-x64.zip` | 31.3 MB，解压即用，自带 Node 运行时 |
 | `LintWiki-0.3.0-windows-x64.zip.sha256` | 校验和 |
+
+```
+SHA256  d69243dc92ed6f2842c02b01710044967639d3a83abd807c68b9b3fd30757843
+```
 
 ```powershell
 Get-FileHash .\LintWiki-0.3.0-windows-x64.zip -Algorithm SHA256
@@ -47,6 +51,8 @@ Get-FileHash .\LintWiki-0.3.0-windows-x64.zip -Algorithm SHA256
 | PowerShell 回退拼接路径 | 含空格的路径（`D:\我的 工具\`）**必然打不开**；含 `'` 的路径可注入命令 |
 | 静态资源目录请求 | 一个普通 GET 就能让**服务进程崩溃** |
 | 服务未启动时界面静默 | 只显示空列表，用户以为数据丢了 |
+| 双击两次启动两个实例 | 第二个实例**永远卡在向导页**，提交又报「已经初始化过」，死循环 |
+| 端口被占用 | 窗口里只有英文 `listen EADDRINUSE`，用户不知道该做什么 |
 
 ### 体验改进
 
@@ -57,8 +63,8 @@ Get-FileHash .\LintWiki-0.3.0-windows-x64.zip -Algorithm SHA256
 ## 验证情况
 
 ```text
-架构约束     174 模块 / 665 依赖 → 0 违规
-单元/集成    70 文件 / 415 测试 → 全绿
+架构约束     175 模块 / 669 依赖 → 0 违规
+单元/集成    71 文件 / 418 测试 → 全绿
 发布验证     verify:portable 全通过（在含中文与空格的路径下运行）
 ```
 
