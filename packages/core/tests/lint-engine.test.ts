@@ -17,6 +17,9 @@ describe('L0 Lint 引擎', () => {
     expect(malformed?.severity).toBe('error');
     expect(malformed?.line).toBeGreaterThan(0);
     expect(malformed?.pageKey).toBe('a');
+    // evidence 会直接展示给用户，不能带内部错误码（UNCLOSED 等）。
+    expect(malformed?.evidence).toContain('结束标记');
+    expect(malformed?.evidence).not.toContain('UNCLOSED');
   });
 
   it('断链报告 LINK_BROKEN 并定位到链接所在行', () => {

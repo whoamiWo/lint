@@ -42,3 +42,41 @@ describe('错误转界面文案', () => {
     expect(view.detail).toBeUndefined();
   });
 });
+
+describe('错误细节要能定位到具体文件与区块', () => {
+  it('PLAN_STALE 要说出是哪几个文件变了', () => {
+    // 回归：服务端在 details.files 里给出漂移文件列表，
+    // 界面只取 details.path，列表被丢掉——用户知道「有文件被改过」，
+    // 但不知道是哪个，只能一个个翻。
+    const error = new ApiError(409, 'PLAN_STALE', '文件在预览之后又被修改过，为避免覆盖你的编辑，本次操作已取消。', {
+      details: { planId: 'p1', files: ['deploy.md', 'topics/cache.md'] },
+    });
+    const view = describeFailure(error);
+    expect(view.detail).toContain('deploy.md');
+    expect(view.detail).toContain('topics/cache.md');
+  });
+
+  it('BLOCK_MALFORMED 要说出哪个区块、哪一行、什么问题', () => {
+    const error = new ApiError(422, 'BLOCK_MALFORMED', '自动生成区域的标记不完整或顺序有误，无法安全写入。', {
+      details: {
+        blockKey: 'entries',
+        errors: [
+          { code: 'UNCLOSED', line: 7 },
+          { code: 'KEY_MISMATCH', line: 12 },
+        ],
+      },
+    });
+    const view = describeFailure(error);
+    expect(view.detail).toContain('entries');
+    expect(view.detail).toContain('第 7 行');
+    expect(view.detail).toContain('第 12 行');
+    // 错误码要译成人话，不能直接把 UNCLOSED 抛给用户。
+    expect(view.detail).toContain('缺少结束标记');
+    expect(view.detail).not.toContain('UNCLOSED');
+  });
+
+  it('没有可定位细节时不编造', () => {
+    const error = new ApiError(400, 'CONFIG_INVALID', '配置有误，无法继续。', { details: { field: 'decision' } });
+    expect(describeFailure(error).detail).toBeUndefined();
+  });
+});

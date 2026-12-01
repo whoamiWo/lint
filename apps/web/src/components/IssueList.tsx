@@ -1,3 +1,5 @@
+import { visibleEvidence } from '../issue-evidence';
+
 export interface IssueView {
   id: string;
   ruleId: string;
@@ -36,6 +38,15 @@ export function IssueList({ issues, onSelect }: { issues: IssueView[]; onSelect:
               <span>{issue.pageKey}{issue.blockKey ? ` · ${issue.blockKey}` : ''}:{issue.line}</span>
             </div>
             <p className="mt-1 text-sm">{issue.message}</p>
+            {(() => {
+              const evidence = visibleEvidence(issue);
+              if (!evidence) return null;
+              return (
+                <p className="mt-1 break-words rounded bg-white/60 px-1.5 py-1 text-xs font-mono">
+                  {evidence.text}
+                </p>
+              );
+            })()}
             <p className="mt-1 text-xs opacity-80">{issue.hint}</p>
           </button>
         ))}

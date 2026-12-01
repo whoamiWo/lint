@@ -114,7 +114,9 @@ export function runLintOnPage(input: LintPageInput): LintIssueDraft[] {
       pageKey: input.pageKey,
       sourcePath: input.sourcePath,
       line: error.line,
-      evidence: `${error.code}:${error.message}`,
+      // 不再把内部错误码（UNCLOSED 等）写进 evidence：
+      // evidence 会直接展示给用户，错误码对他们没有意义。
+      evidence: error.message,
     }));
   }
 
