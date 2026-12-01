@@ -52,3 +52,18 @@ describe('splitHighlight', () => {
     expect(splitHighlight('', ['缓存'])).toEqual([{ text: '', hit: false }]);
   });
 });
+
+describe('搜索词拆分', () => {
+  it('多词查询拆成多个高亮词，而不是一个整串', async () => {
+    const { queryNeedles } = await import('../src/components/SearchPanel');
+    expect(queryNeedles('redis 缓存')).toEqual(['redis', '缓存']);
+    expect(queryNeedles('  多个   空格  ')).toEqual(['多个', '空格']);
+    expect(queryNeedles('')).toEqual([]);
+  });
+
+  it('拆分后的词分别命中摘要中的文本', async () => {
+    const { queryNeedles } = await import('../src/components/SearchPanel');
+    const parts = splitHighlight('使用 Redis 缓存十分钟', queryNeedles('redis 缓存'));
+    expect(parts.filter((part) => part.hit).map((part) => part.text)).toEqual(['Redis', '缓存']);
+  });
+});

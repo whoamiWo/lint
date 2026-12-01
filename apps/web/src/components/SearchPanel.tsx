@@ -2,6 +2,11 @@ import { useState } from 'react';
 import type { SearchHit } from '../api';
 import { HighlightText } from './HighlightText';
 
+/** 搜索词拆成多个 needle：server 摘要围绕首个词截取，组合字符串在摘要里往往并不存在。 */
+export function queryNeedles(query: string): string[] {
+  return query.trim().split(/\s+/).filter((term) => term.length > 0);
+}
+
 export function SearchPanel({
   busy,
   onSearch,
@@ -65,7 +70,7 @@ export function SearchPanel({
                     {hit.pageKey} · {hit.path}
                   </button>
                   <p className="mt-1 line-clamp-2 text-[11px] text-slate-600">
-                    <HighlightText text={hit.snippet} needles={[query]} />
+                    <HighlightText text={hit.snippet} needles={queryNeedles(query)} />
                   </p>
                 </li>
               ))}
