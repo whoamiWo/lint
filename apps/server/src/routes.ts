@@ -7,6 +7,7 @@ import {
   ERROR_HTTP_STATUS,
   isWithinPath,
   ERROR_MESSAGES,
+  ERROR_HINTS,
   LintWikiError,
   toPublicError,
   parseBlocks,
@@ -52,7 +53,7 @@ function ok(body: unknown): ApiResult {
 function fail(code: keyof typeof ERROR_HTTP_STATUS, details?: Record<string, unknown>): ApiResult {
   return {
     status: ERROR_HTTP_STATUS[code],
-    body: { code, message: ERROR_MESSAGES[code], ...(details ? { details } : {}) },
+    body: { code, message: ERROR_MESSAGES[code], hint: ERROR_HINTS[code], ...(details ? { details } : {}) },
   };
 }
 
@@ -370,7 +371,9 @@ async function recoverRun(workspace: Workspace, runId: string): Promise<ApiResul
   const { runLintSuite } = await import('@lintwiki/core/lint/run-suite');
   const { markRecovered } = await import('@lintwiki/core/recovery/journal');
   const report = await inspectRecovery(workspace.root, { runId });
-  if (report.status !== 'recoverable') return { status: 409, body: { code: 'RECOVERY_UNSAFE', report } };
+  if (report.status !== 'recoverable') {
+    return fail('RECOVERY_UNSAFE', { report });
+  }
   const repaired = await repairIndex({ config: workspace.config, store: workspace.store, baseDir: workspace.root });
   const lint = await runLintSuite({ config: workspace.config, store: workspace.store, baseDir: workspace.root });
   await markRecovered(workspace.root, runId);

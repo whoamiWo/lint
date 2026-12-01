@@ -101,7 +101,9 @@ export async function repairIndex(options: {
         const rows = content.split(/\r?\n/);
         for (let index = 0; index < rows.length; index += 1) {
           const row = rows[index] ?? '';
-          const match = /^\s*[-*]\s+(.+?)（来源：`([^`]+):(\d+)`）\s*$/.exec(row);
+          // 已接受候选的行尾会带「· 已接受」标记，重建时同样要识别，
+          // 否则删索引重建后这些条目从候选列表里消失。
+          const match = /^\s*[-*]\s+(.+?)（来源：`([^`]+):(\d+)`(?: · 已接受)?）\s*$/.exec(row);
           if (!match?.[1] || !match[2] || !match[3]) continue;
           const text = match[1];
           const sourcePath = match[2];

@@ -15,6 +15,7 @@ export const ERROR_CODES = [
   'IO_ERROR',
   'DB_ERROR',
   'MODEL_UNAVAILABLE',
+  'RECOVERY_UNSAFE',
   'INTERNAL',
 ] as const;
 
@@ -34,6 +35,7 @@ export const ERROR_MESSAGES: Record<ErrorCode, string> = {
   IO_ERROR: '读写文件时出错。',
   DB_ERROR: '本地索引数据异常。',
   MODEL_UNAVAILABLE: '所选模型服务当前不可用。',
+  RECOVERY_UNSAFE: '上次写入没有完成，且页面内容已被其他程序改动，无法自动恢复到一致状态。',
   INTERNAL: '发生了内部错误。',
 };
 
@@ -51,6 +53,7 @@ export const ERROR_HINTS: Record<ErrorCode, string> = {
   IO_ERROR: '请检查目标目录是否存在、是否被其他程序占用。',
   DB_ERROR: '请关闭 LintWiki 后删除本地索引目录并重新扫描。',
   MODEL_UNAVAILABLE: '请检查模型配置或网络，或切换为本地生成方式。',
+  RECOVERY_UNSAFE: '请先自行核对这些页面的内容，确认无误后再重新扫描并生成。',
   INTERNAL: '请重试；若持续出现，请导出日志以便排查。',
 };
 
@@ -67,6 +70,7 @@ export const ERROR_HTTP_STATUS: Record<ErrorCode, number> = {
   IO_ERROR: 500,
   DB_ERROR: 500,
   MODEL_UNAVAILABLE: 503,
+  RECOVERY_UNSAFE: 409,
   INTERNAL: 500,
 };
 
@@ -84,6 +88,7 @@ export const ERROR_EXIT_CODE: Record<ErrorCode, number> = {
   IO_ERROR: 2,
   DB_ERROR: 2,
   MODEL_UNAVAILABLE: 2,
+  RECOVERY_UNSAFE: 2,
   INTERNAL: 2,
 };
 

@@ -51,8 +51,11 @@ export function readClaimDecisions(content: string): ClaimDecisionSummary {
   return foldClaimDecisions(parseAdjudications(content));
 }
 
-/** 裁决后用于页面渲染的一行条目。 */
+/**
+ * 裁决后用于页面渲染的一行条目。
+ * 不额外补标点：页面文本必须与裁决里的 claim.text 逐字一致，
+ * 否则重建索引会算出另一个 claimKey，用户的「已接受」会翻回「待裁决」。
+ */
 export function renderAcceptedClaim(claim: AcceptedClaim): string {
-  const terminal = /[。！？.!?；;：:]$/.test(claim.text) ? '' : '。';
-  return `- ${claim.text}${terminal}（来源：\`${claim.sourcePath}:${claim.startLine}\` · 已接受）\n`;
+  return `- ${claim.text}（来源：\`${claim.sourcePath}:${claim.startLine}\` · 已接受）\n`;
 }

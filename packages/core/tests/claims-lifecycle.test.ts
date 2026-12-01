@@ -98,3 +98,53 @@ describe('claims 生命周期', () => {
     await store.close();
   });
 });
+
+describe('已接受候选的渲染保真', () => {
+  it('渲染不替来源补标点，否则 claimKey 与磁盘文本漂移', async () => {
+    // 回归：renderEntries 已在 S7.23 停止补句号，renderAcceptedClaim 仍在补，
+    // 导致 apply 后重建索引得到另一条文本，用户的「已接受」翻回「待裁决」。
+    const { renderAcceptedClaim } = await import('../src/adjudication/claims');
+    const line = renderAcceptedClaim({
+      claimKey: 'cand-1',
+      text: '候选条目没句号',
+      sourcePath: 'a.md',
+      startLine: 20,
+      endLine: 20,
+      provider: 'local-deterministic',
+      acceptedAt: '2026-01-01T00:00:00.000Z',
+    });
+    expect(line).toBe('- 候选条目没句号（来源：`a.md:20` · 已接受）\n');
+  });
+
+  it('apply 后重建索引，条目文本与已接受候选一致', async () => {
+    const root = await workspace('- 使用 Redis 缓存。\n');
+    const config = parseConfig({ sources: 'sources', wiki: 'wiki', pageMapping: { strategy: 'directory' } });
+    const store = new SqliteStore({ filename: join(root, '.lintwiki', 'index.sqlite') });
+
+    await writeFile(
+      join(root, '.lintwiki', 'adjudications.jsonl'),
+      `${JSON.stringify({
+        id: 'e1',
+        targetType: 'claim',
+        targetKey: 'cand-1',
+        decision: 'accept',
+        actor: 'local-user',
+        note: '',
+        evidenceSnapshotHash: 'a.md:20:20',
+        createdAt: '2026-01-01T00:00:00.000Z',
+        payload: { text: '候选条目没句号', sourcePath: 'a.md', startLine: 20, endLine: 20, provider: 'local-deterministic' },
+      })}\n`,
+    );
+
+    const plan = await buildPlan({ config, store, baseDir: root });
+    await applyPlan({ config, store, planId: plan.id, baseDir: root });
+    await store.close();
+
+    const reopened = new SqliteStore({ filename: join(root, '.lintwiki', 'index.sqlite') });
+    await repairIndex({ config, store: reopened, baseDir: root });
+    const texts = (await reopened.listClaims('a')).map((claim) => claim.text);
+    expect(texts).toContain('候选条目没句号');
+    expect(texts.some((text) => text.includes('没句号。'))).toBe(false);
+    await reopened.close();
+  });
+});
