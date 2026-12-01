@@ -1,6 +1,6 @@
 import { readFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
-import { sha256, type LintWikiConfig } from '@lintwiki/core';
+import { parseFrontmatter, resolvePageKey, sha256, type LintWikiConfig } from '@lintwiki/core';
 import { detectConflicts } from '@lintwiki/core/claims/conflict';
 import { normalizeClaims } from '@lintwiki/core/claims/normalize';
 import { createExtractor, InMemoryExtractionCache, withCache, withFallback, LocalDeterministicExtractor } from '@lintwiki/llm';
@@ -103,13 +103,21 @@ export async function runExtractCommand(options: ExtractCommandOptions): Promise
     provenance: extraction.provenance,
   });
   const conflicts = detectConflicts(normalized.claims);
+  // 候选要挂在实际页面 key 上，而不是源文件路径：
+  // frontmatter / explicit 策略下两者不同，挂错会让页面详情与冲突检测看不到候选。
+  const mapping = resolvePageKey({
+    relativePath: options.source,
+    frontmatter: parseFrontmatter(content).data,
+    config,
+  });
+  const pageKey = 'pageKey' in mapping ? mapping.pageKey : options.source.replace(/\.md$/i, '');
   let persisted: { claims: number; provenance: unknown } | undefined;
   if (options.persist) {
     const store = new SqliteStore({ filename: join(options.cwd, '.lintwiki', 'index.sqlite') });
     try {
       persisted = await persistNormalizedClaims({
         store,
-        pageKey: options.source.replace(/\.md$/i, ''),
+        pageKey,
         sourceContent: content,
         claims: normalized,
         provenance: extraction.provenance,

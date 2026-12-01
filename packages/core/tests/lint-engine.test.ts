@@ -107,3 +107,45 @@ describe('CRLF 行尾处理', () => {
     expect(crlfMissing?.line).toBe(lfMissing?.line);
   });
 });
+
+describe('链接解析不误报', () => {
+  it('相对路径链接按所在页面目录解析', () => {
+    // topics/a.md 里的 [见](sub/other.md) 指向 topics/sub/other.md。
+    const issues = runLintOnPage({
+      pageKey: 'topics/a',
+      pageText: '- 见 [说明](sub/other.md)',
+      knownPageKeys: new Set(['topics/a', 'topics/sub/other']),
+    });
+    expect(issues.filter((issue) => issue.ruleId === 'LINK_BROKEN')).toEqual([]);
+  });
+
+  it('Obsidian 短链接按页面名匹配', () => {
+    // [[cache]] 应匹配 topics/cache，否则所有短链接都会被误报。
+    const issues = runLintOnPage({
+      pageKey: 'topics/a',
+      pageText: '- 见 [[cache]]',
+      knownPageKeys: new Set(['topics/a', 'topics/cache']),
+    });
+    expect(issues.filter((issue) => issue.ruleId === 'LINK_BROKEN')).toEqual([]);
+  });
+
+  it('真实断链仍然报出', () => {
+    const issues = runLintOnPage({
+      pageKey: 'topics/a',
+      pageText: '- 见 [[missing]] 与 [说明](sub/missing.md)',
+      knownPageKeys: new Set(['topics/a', 'topics/cache']),
+    });
+    expect(issues.filter((issue) => issue.ruleId === 'LINK_BROKEN')).toHaveLength(2);
+  });
+
+  it('同名短链接匹配不掩盖带路径的断链', () => {
+    const issues = runLintOnPage({
+      pageKey: 'a',
+      pageText: '- 见 [[missing/thing]] 与 [[thing]]',
+      knownPageKeys: new Set(['a', 'other/thing']),
+    });
+    const broken = issues.filter((issue) => issue.ruleId === 'LINK_BROKEN');
+    expect(broken).toHaveLength(1);
+    expect(broken[0]?.evidence).toBe('missing/thing');
+  });
+});

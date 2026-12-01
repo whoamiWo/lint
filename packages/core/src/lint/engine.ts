@@ -66,6 +66,44 @@ function isEmptyOutsideGeneratedBlocks(pageText: string, spans: ReturnType<typeo
   return spans.every((span) => pageText.slice(span.contentStart, span.contentEnd).trim() === '');
 }
 
+/** 把相对目标合并到基础目录，'..' 越出根目录则视为解析失败。 */
+function joinPosix(base: string, target: string): string {
+  const parts = [...(base ? base.split('/') : []), ...target.split('/')];
+  const stack: string[] = [];
+  for (const part of parts) {
+    if (part === '' || part === '.') continue;
+    if (part === '..') {
+      if (stack.length === 0) return '';
+      stack.pop();
+      continue;
+    }
+    stack.push(part);
+  }
+  return stack.join('/');
+}
+
+/**
+ * 链接是否解析到某个已知页面。依次尝试：
+ * 1) wiki 根目录相对（显式写全路径）；
+ * 2) 所在页面目录相对（Markdown 相对链接语义）；
+ * 3) 无路径段的 Obsidian 短链接（按页面名匹配）。
+ */
+function linkResolves(target: string, pageKey: string, known: ReadonlySet<string>): boolean {
+  if (target.length === 0) return false;
+  const baseDir = pageKey.includes('/') ? pageKey.slice(0, pageKey.lastIndexOf('/')) : '';
+  const candidates = [target, joinPosix(baseDir, target)];
+  if (target.startsWith('/')) candidates.push(target.slice(1));
+  for (const candidate of candidates) {
+    if (candidate.length > 0 && known.has(candidate)) return true;
+  }
+  if (!target.includes('/')) {
+    for (const key of known) {
+      if (key.split('/').pop() === target) return true;
+    }
+  }
+  return false;
+}
+
 /** 确定性 L0 子集：坏区块、断链、无来源条目、缺 baseline、空页。 */
 export function runLintOnPage(input: LintPageInput): LintIssueDraft[] {
   const issues: LintIssueDraft[] = [];
@@ -82,7 +120,7 @@ export function runLintOnPage(input: LintPageInput): LintIssueDraft[] {
 
   for (const link of extractLinks(input.pageText)) {
     if (link.kind !== 'wiki' && link.kind !== 'link') continue;
-    if (input.knownPageKeys.has(link.target)) continue;
+    if (linkResolves(link.target, input.pageKey, input.knownPageKeys)) continue;
     issues.push(makeIssue('LINK_BROKEN', {
       pageKey: input.pageKey,
       sourcePath: input.sourcePath,

@@ -53,3 +53,31 @@ describe('extract persist', () => {
     await store.close();
   });
 });
+
+describe('extract persist 的 pageKey 归属', () => {
+  it('frontmatter 映射的页面 key 决定候选归属，而不是来源路径', async () => {
+    // 回归：persist 曾把 pageKey 写死为源文件路径，导致候选挂到
+    // 不存在的页面（topics/cache vs note），页面详情与冲突检测都看不到它们。
+    const root = await mkdtemp(join(tmpdir(), 'lintwiki-extract-map-'));
+    directories.push(root);
+    await mkdir(join(root, '.lintwiki'), { recursive: true });
+    await mkdir(join(root, 'sources'), { recursive: true });
+    await mkdir(join(root, 'wiki'), { recursive: true });
+    await writeFile(join(root, '.lintwiki', 'config.json'), JSON.stringify({ sources: 'sources', wiki: 'wiki' }));
+    await writeFile(
+      join(root, 'sources', 'note.md'),
+      '---\nwiki_page: topics/cache\n---\n# 缓存\n\n## 要点\n- 使用 Redis 缓存。\n',
+    );
+
+    const output = capture();
+    const code = await runExtractCommand({ cwd: root, source: 'note.md', persist: true, out: output.io.out, err: output.io.err });
+    expect(code).toBe(0);
+
+    const store = new SqliteStore({ filename: join(root, '.lintwiki', 'index.sqlite') });
+    const mapped = await store.listClaims('topics/cache');
+    expect(mapped).toHaveLength(1);
+    expect(mapped[0]?.sourcePath).toBe('note.md');
+    expect(await store.listClaims('note')).toEqual([]);
+    await store.close();
+  });
+});
