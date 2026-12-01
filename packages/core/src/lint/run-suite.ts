@@ -148,7 +148,10 @@ function claimConflictDrafts(
 }
 
 /**
- * CLAIM_LOW_EVIDENCE：置信度缺失或偏低的候选。
+ * CLAIM_LOW_EVIDENCE：置信度缺失或偏低的**候选**。
+ * entries 是页面已渲染的条目，由渲染时决定可信度，不属于待裁决候选：
+ * 远端 provider 生成时 entries 的 confidence 本就是 null，若一并判定，
+ * 每次 apply 都会把整页条目报成「证据不足」。
  * evidence 用 claimKey 保证指纹稳定；Claim 被替换为高置信度后指纹消失，
  * resolveMissingIssues 会自动关闭它。
  */
@@ -157,7 +160,7 @@ function lowEvidenceDrafts(
   pageKey: string,
 ): LintIssueDraft[] {
   return claims
-    .filter((claim) => claim.pageKey === pageKey)
+    .filter((claim) => claim.pageKey === pageKey && claim.blockKey === 'claims')
     .filter((claim) => claim.confidence === null || claim.confidence < 0.5)
     .map((claim) =>
       makeIssue('CLAIM_LOW_EVIDENCE', {

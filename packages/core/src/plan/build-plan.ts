@@ -335,15 +335,25 @@ export async function buildPlan(options: BuildPlanOptions): Promise<CompilePlan>
 
     let nextPageText: string | null = null;
     if (action === 'update' || action === 'noop') {
-      let candidate = pageText;
-      for (const block of blocks) {
-        if (block.action !== 'write') continue;
-        const span = parsed.blocks.find((item) => item.key === block.blockKey);
-        if (!span) continue;
-        const nextContent = nextByKey[block.blockKey] ?? '';
-        candidate = candidate.slice(0, span.contentStart) + nextContent + candidate.slice(span.contentEnd);
+      // 一次遍历拼接：偏移量都取自原始 pageText，按起点升序输出。
+      // 旧实现逐个块用「原偏移」切片，第一个块长度一变，后续块就切到错位置，
+      // 会把内容首字符与标记前缀截掉（页面静默写坏）。
+      const writes = blocks
+        .filter((block) => block.action === 'write')
+        .map((block) => ({
+          span: parsed.blocks.find((item) => item.key === block.blockKey),
+          content: nextByKey[block.blockKey] ?? '',
+        }))
+        .filter((item): item is { span: NonNullable<typeof item.span>; content: string } => item.span !== undefined)
+        .sort((a, b) => a.span.contentStart - b.span.contentStart);
+
+      let candidate = '';
+      let cursor = 0;
+      for (const write of writes) {
+        candidate += pageText.slice(cursor, write.span.contentStart) + write.content;
+        cursor = write.span.contentEnd;
       }
-      nextPageText = candidate;
+      nextPageText = candidate + pageText.slice(cursor);
     }
 
     pages.push({

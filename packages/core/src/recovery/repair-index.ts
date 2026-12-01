@@ -79,6 +79,11 @@ export async function repairIndex(options: {
     const existingProvenance = new Map(
       (await options.store.listProvenance(pageKey)).map((record) => [record.blockKey, record]),
     );
+    // 重建必须保留既有结论的可信度：原值保留 provider/confidence/createdAt，
+    // 否则每次 apply 后的 repairIndex 会把本地生成的 entries 全部打成「证据不足」。
+    const existingClaims = new Map(
+      (await options.store.listClaims(pageKey)).map((record) => [record.claimKey, record]),
+    );
     for (const span of parsed.blocks) {
       const content = raw.slice(span.contentStart, span.contentEnd);
       await options.store.upsertBlock({ pageKey, blockKey: span.key, contentHash: sha256(content) });
@@ -108,18 +113,20 @@ export async function repairIndex(options: {
           const text = match[1];
           const sourcePath = match[2];
           const line = Number(match[3]);
+          const claimKey = sha256(`${pageKey}\\0entries\\0${sourcePath}\\0${line}\\0${text}`);
+          const previous = existingClaims.get(claimKey);
           claims.push({
-            claimKey: sha256(`${pageKey}\\0entries\\0${sourcePath}\\0${line}\\0${text}`),
+            claimKey,
             pageKey,
             blockKey: 'entries',
             text,
             sourcePath,
             startLine: line,
             endLine: line,
-            provider: 'recovered-index',
-            sourceHash: '',
-            confidence: null,
-            createdAt: new Date().toISOString(),
+            provider: previous?.provider ?? 'recovered-index',
+            sourceHash: previous?.sourceHash ?? '',
+            confidence: previous?.confidence ?? null,
+            createdAt: previous?.createdAt ?? new Date().toISOString(),
             // 从文本恢复的行没有结构化三元组，标注为空以免误参与冲突分组。
             subject: '',
             predicate: '',

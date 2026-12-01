@@ -99,3 +99,29 @@ describe('BOM 文件的标题', () => {
     expect(result.entries).toEqual([{ text: '使用 Redis 缓存。', line: 4 }]);
   });
 });
+
+describe('抽取保留链接结构', () => {
+  it('wiki 链接不被剥成死文本，页面里仍可跳转', () => {
+    // 回归：stripInlineMarkdown 把 [[手册]] 剥成「手册」，
+    // 页面条目变成死文本，用户无法点击，LINK_BROKEN 对来源里的链接也完全失效。
+    const raw = '# 部署\n\n## 要点\n- 详见 [[手册]]。\n';
+    const result = extractEntries({ relativePath: 'deploy.md', raw });
+    expect(result.entries[0]?.text).toBe('详见 [[手册]]。');
+  });
+
+  it('保留别名形式与 Markdown 链接，强调标记仍去掉', () => {
+    const raw = '# A\n\n## 要点\n- 用 **Redis** 缓存，见 [[topics/cache|缓存说明]] 与 [外部](https://example.com)。\n';
+    const result = extractEntries({ relativePath: 'a.md', raw });
+    expect(result.entries[0]?.text).toBe('用 Redis 缓存，见 [[topics/cache|缓存说明]] 与 [外部](https://example.com)。');
+  });
+
+  it('链接带来源行号后，页面能被断链规则检查到', async () => {
+    const raw = '# 部署\n\n## 要点\n- 详见 [[不存在页面]]。\n';
+    const { entries } = extractEntries({ relativePath: 'deploy.md', raw });
+    const { renderEntries } = await import('../src/page/render');
+    const pageText = `# 部署\n\n<!-- wiki:auto:start key=entries -->\n${renderEntries('deploy.md', entries)}<!-- wiki:auto:end key=entries -->\n`;
+    const { runLintOnPage } = await import('../src/lint/engine');
+    const issues = runLintOnPage({ pageKey: 'deploy', pageText, knownPageKeys: new Set(['deploy']) });
+    expect(issues.some((issue) => issue.ruleId === 'LINK_BROKEN')).toBe(true);
+  });
+});
