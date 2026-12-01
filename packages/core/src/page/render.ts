@@ -11,11 +11,10 @@ export function renderSummary(sourcePath: string, count: number): string {
 
 export function renderEntries(sourcePath: string, entries: readonly ExtractedEntry[]): string {
   const safePath = escapeLinkTarget(sourcePath);
+  // 不额外补句号：页面文本必须与来源条目逐字一致，
+  // 否则索引重建时从页面反推的 claimKey 会与写入时的不一致，裁决记录无法对应。
   return entries
-    .map((entry) => {
-      const terminal = /[。！？.!?；;：:]$/.test(entry.text) ? '' : '。';
-      return `- ${entry.text}${terminal}（来源：\`${safePath}:${entry.line}\`）\n`;
-    })
+    .map((entry) => `- ${entry.text}（来源：\`${safePath}:${entry.line}\`）\n`)
     .join('');
 }
 

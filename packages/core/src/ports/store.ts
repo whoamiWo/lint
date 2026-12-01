@@ -135,7 +135,17 @@ export interface StorePort {
   listBlocks(pageKey: string): Promise<BlockSnapshot[]>;
   upsertProvenance(record: BlockProvenanceRecord): Promise<void>;
   listProvenance(pageKey: string): Promise<BlockProvenanceRecord[]>;
-  upsertClaims(pageKey: string, blockKey: string, claims: readonly ClaimRecord[]): Promise<void>;
+  /**
+   * 同步候选结论。
+   * replace=true 时把该 (pageKey, blockKey) 下不在集合内的旧记录删除：
+   * entries 区块以页面为准收敛；persist 的候选区块用默认的追加语义。
+   */
+  upsertClaims(
+    pageKey: string,
+    blockKey: string,
+    claims: readonly ClaimRecord[],
+    options?: { replace?: boolean },
+  ): Promise<void>;
   listClaims(pageKey: string): Promise<ClaimRecord[]>;
   listAllClaims(): Promise<ClaimRecord[]>;
   /** 增量写入或覆盖单个页面的全文索引。 */

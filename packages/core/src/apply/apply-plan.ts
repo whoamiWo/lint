@@ -214,7 +214,8 @@ export async function applyPlan(options: ApplyPlanOptions): Promise<ApplyPlanRes
         predicate: '',
         object: '',
       }));
-      if (claims.length > 0) await store.upsertClaims(page.pageKey, 'entries', claims);
+      // entries 区块以页面内容为准收敛；条目被删或改文字时同步删除旧记录。
+      await store.upsertClaims(page.pageKey, 'entries', claims, { replace: true });
       for (const sourcePath of page.sourcePaths) {
         const hash = currentHashes[sourcePath];
         if (!hash) continue;

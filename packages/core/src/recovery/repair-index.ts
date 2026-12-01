@@ -79,9 +79,6 @@ export async function repairIndex(options: {
     const existingProvenance = new Map(
       (await options.store.listProvenance(pageKey)).map((record) => [record.blockKey, record]),
     );
-    const existingClaims = new Map(
-      (await options.store.listClaims(pageKey)).map((claim) => [claim.claimKey, claim]),
-    );
     for (const span of parsed.blocks) {
       const content = raw.slice(span.contentStart, span.contentEnd);
       await options.store.upsertBlock({ pageKey, blockKey: span.key, contentHash: sha256(content) });
@@ -127,8 +124,8 @@ export async function repairIndex(options: {
             object: '',
           });
         }
-        const missingClaims = claims.filter((claim) => !existingClaims.has(claim.claimKey));
-        if (missingClaims.length > 0) await options.store.upsertClaims(pageKey, 'entries', missingClaims);
+        // 页面是 entries 的真实来源：按磁盘内容收敛，旧条目记录一并清掉。
+        await options.store.upsertClaims(pageKey, 'entries', claims, { replace: true });
       }
       blocks += 1;
     }

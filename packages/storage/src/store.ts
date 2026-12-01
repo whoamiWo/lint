@@ -223,7 +223,21 @@ export class SqliteStore implements StorePort {
     }));
   }
 
-  async upsertClaims(pageKey: string, blockKey: string, claims: readonly ClaimRecord[]): Promise<void> {
+  async upsertClaims(
+    pageKey: string,
+    blockKey: string,
+    claims: readonly ClaimRecord[],
+    options: { replace?: boolean } = {},
+  ): Promise<void> {
+    if (options.replace) {
+      // 以本次集合为准：条目文本变了、或被删了，旧记录必须一起清掉，否则候选列表和冲突检测会残留幽灵结论。
+      const keep = claims.map((claim) => claim.claimKey);
+      const placeholders = keep.map(() => '?').join(',');
+      const sql = keep.length === 0
+        ? 'DELETE FROM claims WHERE page_key = ? AND block_key = ?'
+        : `DELETE FROM claims WHERE page_key = ? AND block_key = ? AND claim_key NOT IN (${placeholders})`;
+      this.#db.runSync(sql, [pageKey, blockKey, ...keep]);
+    }
     for (const claim of claims) {
       this.#db.runSync(
         `INSERT INTO claims(claim_key, page_key, block_key, text, source_path, start_line, end_line,

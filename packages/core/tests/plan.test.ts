@@ -139,7 +139,7 @@ describe('增量预览 plan', () => {
 
     const pagePath = join(ws.wiki, 'note.md');
     const page = await readFile(pagePath, 'utf8');
-    const manual = page.replace('- 原始要点。（来源：`note.md:8`）', '- 我手动改过的要点。');
+    const manual = page.replace('- 原始要点（来源：`note.md:8`）', '- 我手动改过的要点。');
     expect(manual).not.toBe(page);
     await writeFile(pagePath, manual);
     await writeFile(join(ws.sources, 'note.md'), source('Note', '新要点'));
