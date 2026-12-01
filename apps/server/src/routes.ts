@@ -3,6 +3,7 @@ import { readFile } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import {
+  APP_VERSION,
   ERROR_HTTP_STATUS,
   ERROR_MESSAGES,
   LintWikiError,
@@ -139,7 +140,7 @@ async function status(workspace: Workspace): Promise<ApiResult> {
 
   return ok({
     ok: true,
-    versions: { app: '0.2.0', node: process.version, schema: SCHEMA_VERSION },
+    versions: { app: APP_VERSION, node: process.version, schema: SCHEMA_VERSION },
     needsInit: workspace.needsInit,
     workspace: workspace.root,
     provider: workspace.config.providers.default,

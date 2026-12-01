@@ -1,3 +1,4 @@
+export { APP_VERSION } from './version.js';
 export type { LintWikiConfig, ProviderName } from './config/schema.js';
 export { configSchema, DEFAULT_CONFIG, parseConfig } from './config/schema.js';
 export {

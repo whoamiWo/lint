@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  ERROR_CODES,
   ERROR_HINTS,
   ERROR_MESSAGES,
   LintWikiError,
@@ -8,20 +9,8 @@ import {
   toPublicError,
 } from '@lintwiki/core/errors/codes';
 
-const ALL_CODES: ErrorCode[] = [
-  'UNAUTHORIZED',
-  'NOT_FOUND',
-  'CONFIG_INVALID',
-  'PAGE_NOT_MANAGED',
-  'PLAN_STALE',
-  'PLAN_ALREADY_APPLIED',
-  'BLOCK_CONFLICT',
-  'BLOCK_MALFORMED',
-  'IO_ERROR',
-  'DB_ERROR',
-  'MODEL_UNAVAILABLE',
-  'INTERNAL',
-];
+// 直接以单一来源为准，避免新增错误码时漏更新测试清单。
+const ALL_CODES: ErrorCode[] = [...ERROR_CODES];
 
 describe('错误码契约', () => {
   it('每个错误码都必须有用户可读文案和下一步提示', () => {

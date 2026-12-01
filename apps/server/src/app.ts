@@ -1,4 +1,5 @@
-import { ERROR_HTTP_STATUS, toPublicError } from '@lintwiki/core';
+import { APP_VERSION, ERROR_HTTP_STATUS, toPublicError } from '@lintwiki/core';
+import { timingSafeEqual } from 'node:crypto';
 import { handleApi } from './routes.js';
 import { serveStatic } from './static.js';
 import type { Workspace } from './workspace.js';
@@ -23,20 +24,48 @@ function json(response: import('node:http').ServerResponse, status: number, body
   response.end(JSON.stringify(body));
 }
 
-async function readBody(request: import('node:http').IncomingMessage): Promise<unknown> {
+/** POST 体上限：界面的所有写操作都是小型 JSON，1 MiB 绰绰有余。 */
+const MAX_BODY_BYTES = 1024 * 1024;
+
+type BodyResult =
+  | { ok: true; value: unknown }
+  | { ok: false; reason: 'too-large' | 'invalid-json' };
+
+async function readBody(request: import('node:http').IncomingMessage): Promise<BodyResult> {
   const chunks: Buffer[] = [];
-  for await (const chunk of request) chunks.push(Buffer.from(chunk));
-  if (chunks.length === 0) return {};
-  try {
-    return JSON.parse(Buffer.concat(chunks).toString('utf8')) as unknown;
-  } catch {
-    return {};
+  let total = 0;
+  for await (const chunk of request) {
+    total += (chunk as Buffer).length;
+    if (total > MAX_BODY_BYTES) {
+      // 先排空剩余数据，避免底层连接悬挂，再拒绝。
+      for await (const _ignored of request) void _ignored;
+      return { ok: false, reason: 'too-large' };
+    }
+    chunks.push(Buffer.from(chunk as Uint8Array));
   }
+  if (chunks.length === 0) return { ok: true, value: {} };
+  try {
+    return { ok: true, value: JSON.parse(Buffer.concat(chunks).toString('utf8')) as unknown };
+  } catch {
+    return { ok: false, reason: 'invalid-json' };
+  }
+}
+
+/** 长度不同时也做一次比较，避免用响应时间推断口令长度。 */
+function tokenMatches(supplied: string | undefined, expected: string): boolean {
+  if (supplied === undefined) return false;
+  const a = Buffer.from(supplied, 'utf8');
+  const b = Buffer.from(expected, 'utf8');
+  if (a.length !== b.length) {
+    timingSafeEqual(b, b);
+    return false;
+  }
+  return timingSafeEqual(a, b);
 }
 
 export function createRequestHandler(options: RequestHandlerOptions) {
   const startedAt = options.startedAt ?? Date.now();
-  const version = options.version ?? '0.1.0';
+  const version = options.version ?? APP_VERSION;
 
   return async (
     request: import('node:http').IncomingMessage,
@@ -61,7 +90,7 @@ export function createRequestHandler(options: RequestHandlerOptions) {
     const authorization = request.headers.authorization;
     const suppliedToken = authorization?.startsWith('Bearer ') ? authorization.slice(7) : undefined;
 
-    if (suppliedToken !== options.token) {
+    if (!tokenMatches(suppliedToken, options.token)) {
       json(response, 401, {
         code: 'UNAUTHORIZED',
         message: '访问被拒绝，本次会话的访问口令无效。',
@@ -81,11 +110,30 @@ export function createRequestHandler(options: RequestHandlerOptions) {
     }
 
     try {
+      const bodyResult = request.method === 'POST'
+        ? await readBody(request)
+        : { ok: true as const, value: {} };
+      if (!bodyResult.ok) {
+        if (bodyResult.reason === 'too-large') {
+          json(response, ERROR_HTTP_STATUS.PAYLOAD_TOO_LARGE, {
+            code: 'PAYLOAD_TOO_LARGE',
+            message: '这次请求的内容太大，已停止处理。',
+            hint: '请减少请求内容后重试。',
+          });
+          return;
+        }
+        json(response, ERROR_HTTP_STATUS.CONFIG_INVALID, {
+          code: 'CONFIG_INVALID',
+          message: '请求内容不是合法的 JSON。',
+          hint: '请刷新页面后重试。',
+        });
+        return;
+      }
       const result = await handleApi(options.workspace, {
         method: request.method ?? 'GET',
         path: url.pathname,
         query: url.searchParams,
-        body: request.method === 'POST' ? await readBody(request) : {},
+        body: bodyResult.value,
       });
       json(response, result.status, result.body);
     } catch (error) {

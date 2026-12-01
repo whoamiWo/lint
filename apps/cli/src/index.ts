@@ -1,5 +1,5 @@
 import { join, resolve } from 'node:path';
-import { ERROR_HINTS, LintWikiError } from '@lintwiki/core';
+import { APP_VERSION, ERROR_HINTS, LintWikiError } from '@lintwiki/core';
 import { silenceKnownWarnings } from '@lintwiki/core/runtime/warnings';
 import { SqliteStore } from '@lintwiki/storage';
 import { runApplyCommand, runIssuesCommand } from './commands/apply.js';
@@ -17,7 +17,8 @@ export interface CliIO {
   err: (text: string) => void;
 }
 
-export const CLI_VERSION = '0.2.0';
+/** 与 /health、/api/status 共用同一份版本号。 */
+export const CLI_VERSION = APP_VERSION;
 
 const HELP = `LintWiki - 本地优先的 Markdown Wiki 编译器
 
@@ -61,6 +62,24 @@ export function parseRootArg(argv: readonly string[]): string | undefined {
   return undefined;
 }
 
+/** 需要取值的标志：缺值时必须报错，不能静默回退到默认值。 */
+const VALUED_FLAGS = ['--root', '--port', '--plan', '--run', '--source', '--key', '--note', '--conflict', '--winner', '--web-root'];
+
+/**
+ * 找出「声明了需要取值、却没给值」的标志。
+ * 典型场景：`apply --root`——若无校验会写回当前目录，覆盖用户文件。
+ */
+export function findMissingFlagValue(argv: readonly string[]): string | undefined {
+  for (let index = 0; index < argv.length; index += 1) {
+    const arg = argv[index];
+    if (!arg || !arg.startsWith('--') || arg.includes('=')) continue;
+    if (!VALUED_FLAGS.includes(arg)) continue;
+    const value = argv[index + 1];
+    if (value === undefined || value.length === 0 || value.startsWith('--')) return arg;
+  }
+  return undefined;
+}
+
 /** 同步命令：帮助与版本。 */
 export function run(argv: readonly string[], io: CliIO): number {
   const [command] = argv;
@@ -97,9 +116,25 @@ export async function runAsync(argv: readonly string[], io: CliIO, cwd = process
   const root = parseRootArg(argv);
   const workspace = root === undefined ? cwd : resolve(cwd, root);
 
+  // 须在执行任何读/写前先拦住缺值的标志。
+  const missing = findMissingFlagValue(argv);
+  if (missing) {
+    io.err(`${missing} 缺少取值。\n用法：lintwiki ${command} ${missing} <值>\n`);
+    return 2;
+  }
+
   if (command === 'serve') {
     const portIndex = argv.indexOf('--port');
-    const port = portIndex >= 0 ? Number(argv[portIndex + 1]) : undefined;
+    const portRaw = portIndex >= 0 ? argv[portIndex + 1] : undefined;
+    let port: number | undefined;
+    if (portRaw !== undefined) {
+      const parsedPort = Number(portRaw);
+      if (!Number.isInteger(parsedPort) || parsedPort < 1 || parsedPort > 65535) {
+        io.err(`端口必须是 1-65535 之间的整数：${portRaw}\n`);
+        return 2;
+      }
+      port = parsedPort;
+    }
     try {
       return await runServeCommand({
         cwd: workspace,

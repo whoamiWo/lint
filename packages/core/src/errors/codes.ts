@@ -5,6 +5,7 @@
 export const ERROR_CODES = [
   'UNAUTHORIZED',
   'NOT_FOUND',
+  'PAYLOAD_TOO_LARGE',
   'CONFIG_INVALID',
   'PAGE_NOT_MANAGED',
   'PLAN_STALE',
@@ -23,6 +24,7 @@ export type ErrorCode = (typeof ERROR_CODES)[number];
 export const ERROR_MESSAGES: Record<ErrorCode, string> = {
   UNAUTHORIZED: '访问被拒绝，本次会话的访问口令无效。',
   NOT_FOUND: '请求的内容不存在。',
+  PAYLOAD_TOO_LARGE: '这次请求的内容太大，已停止处理。',
   CONFIG_INVALID: '配置有误，无法继续。',
   PAGE_NOT_MANAGED: '该页面不是由 LintWiki 生成的，因此不会被自动修改。',
   PLAN_STALE: '文件在预览之后又被修改过，为避免覆盖你的编辑，本次操作已取消。',
@@ -39,6 +41,7 @@ export const ERROR_MESSAGES: Record<ErrorCode, string> = {
 export const ERROR_HINTS: Record<ErrorCode, string> = {
   UNAUTHORIZED: '请从 LintWiki 启动时给出的地址重新打开界面。',
   NOT_FOUND: '请返回首页重新选择。',
+  PAYLOAD_TOO_LARGE: '请减少请求内容后重试。',
   CONFIG_INVALID: '请打开配置文件，按提示修正后重试。',
   PAGE_NOT_MANAGED: '请改用其他页面，或手动加入自动生成标记后再试。',
   PLAN_STALE: '请重新预览变更，确认后再应用。',
@@ -54,6 +57,7 @@ export const ERROR_HINTS: Record<ErrorCode, string> = {
 export const ERROR_HTTP_STATUS: Record<ErrorCode, number> = {
   UNAUTHORIZED: 401,
   NOT_FOUND: 404,
+  PAYLOAD_TOO_LARGE: 413,
   CONFIG_INVALID: 400,
   PAGE_NOT_MANAGED: 409,
   PLAN_STALE: 409,
@@ -70,6 +74,7 @@ export const ERROR_HTTP_STATUS: Record<ErrorCode, number> = {
 export const ERROR_EXIT_CODE: Record<ErrorCode, number> = {
   UNAUTHORIZED: 2,
   NOT_FOUND: 2,
+  PAYLOAD_TOO_LARGE: 2,
   CONFIG_INVALID: 2,
   PAGE_NOT_MANAGED: 2,
   PLAN_STALE: 2,
