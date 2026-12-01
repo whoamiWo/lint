@@ -34,7 +34,7 @@
 {
   "sources": "sources",
   "wiki": "wiki",
-  "pageMapping": { "strategy": "frontmatter" }
+  "pageMapping": { "strategy": "directory" }
 }
 ```
 
@@ -42,9 +42,12 @@
 
 | 值 | 含义 |
 |---|---|
-| `frontmatter` | 读来源文件里的 `wiki_page:` 字段 |
-| `explicit` | 在配置的 `explicit` 映射表里逐条指定 |
-| `directory` | 按来源目录结构自动推导页面路径 |
+| `directory`（默认） | 按来源目录结构自动推导页面路径，无需任何前置设置 |
+| `frontmatter` | 读来源文件里的 `wiki_page:` 字段；**没有该字段的文件不会被生成** |
+| `explicit` | 在配置的 `explicit` 映射表里逐条指定；**没有列出的文件不会被生成** |
+
+首次导入建议用 `directory`：它不需要你在每个 Markdown 里补字段，走完向导就能得到页面。
+选了 `frontmatter` 却没写 `wiki_page:` 时，预览会把这些来源列在「未映射」里。
 
 默认生成方式是 `local-deterministic`：不联网、不需要 API key、无费用。
 
