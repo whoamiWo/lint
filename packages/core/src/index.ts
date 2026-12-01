@@ -32,6 +32,7 @@ export { applyPlan } from './apply/apply-plan.js';
 export { createJournal, journalPath, listJournalFiles, loadJournal, markCompleted, markFailed, markFileWritten, markRecovered } from './recovery/journal.js';
 export type { RecoveryJournal, JournalFile, JournalStatus, FileWriteStatus } from './recovery/journal.js';
 export { inspectRecovery } from './recovery/inspect.js';
+export { cleanupTempFiles, findTempFiles } from './recovery/temp-files.js';
 export type { RecoveryReport, RecoveryFileReport, RecoveryReportStatus, InspectRecoveryOptions } from './recovery/inspect.js';
 export type { ApplyPlanOptions, ApplyPlanResult } from './apply/apply-plan.js';
 export { buildPlan, COMPILER_VERSION, computeInputsHash } from './plan/build-plan.js';

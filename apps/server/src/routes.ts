@@ -369,17 +369,22 @@ async function listRecovery(workspace: Workspace): Promise<ApiResult> {
 
 async function recoverRun(workspace: Workspace, runId: string): Promise<ApiResult> {
   const { inspectRecovery } = await import('@lintwiki/core/recovery/inspect');
+  const { cleanupTempFiles } = await import('@lintwiki/core/recovery/temp-files');
   const { repairIndex } = await import('@lintwiki/core/recovery/repair-index');
   const { runLintSuite } = await import('@lintwiki/core/lint/run-suite');
   const { markRecovered } = await import('@lintwiki/core/recovery/journal');
-  const report = await inspectRecovery(workspace.root, { runId });
+  let report = await inspectRecovery(workspace.root, { runId });
+  // 先清理写写中断留下的临时文件：它们不承载已完成内容，删了不影响恢复，
+  // 留着会让用户的 wiki 目录里堆垃圾文件。
+  const removedTempFiles = await cleanupTempFiles(workspace.root);
+  if (removedTempFiles > 0) report = await inspectRecovery(workspace.root, { runId });
   if (report.status !== 'recoverable') {
     return fail('RECOVERY_UNSAFE', { report });
   }
   const repaired = await repairIndex({ config: workspace.config, store: workspace.store, baseDir: workspace.root });
   const lint = await runLintSuite({ config: workspace.config, store: workspace.store, baseDir: workspace.root });
   await markRecovered(workspace.root, runId);
-  return ok({ ok: true, runId, repaired, lint });
+  return ok({ ok: true, runId, repaired, lint, removedTempFiles });
 }
 
 export { foldAdjudications, readAdjudications, toPublicError, LintWikiError };

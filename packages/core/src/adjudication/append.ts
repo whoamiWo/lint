@@ -1,4 +1,4 @@
-import { appendFile, mkdir, rm, stat, writeFile } from 'node:fs/promises';
+import { appendFile, mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import type { AdjudicationEvent } from './types.js';
@@ -20,7 +20,33 @@ async function sleep(ms: number): Promise<void> {
 /**
  * 用独占创建文件实现跨进程互斥锁。
  * `flag: 'wx'` 在 Windows 与 POSIX 上都是原子操作：文件已存在即失败。
+ *
+ * 锁内容写入持有者 token：陈旧接管后，原持有者仍可能恢复并跑 finally，
+ * 若那时无条件删除锁文件，删掉的就是接管者的锁 —— 互斥归零。
  */
+
+/** 创建一个带 token 的锁文件；成功返回 token，已被占用返回 undefined。 */
+export async function writeLock(lockPath: string): Promise<string | undefined> {
+  const token = `${process.pid}-${randomUUID()}`;
+  try {
+    await writeFile(lockPath, `${token}\n`, { flag: 'wx' });
+    return token;
+  } catch {
+    return undefined;
+  }
+}
+
+/** 只删除内容仍是自己的锁；锁已被接管则不动。 */
+export async function releaseLock(lockPath: string, token: string): Promise<void> {
+  try {
+    const current = await readFile(lockPath, 'utf8');
+    if (current.trim() !== token) return;
+    await rm(lockPath, { force: true });
+  } catch {
+    // 锁文件已不存在或读不到：无需处理。
+  }
+}
+
 async function lockAgeMs(lockPath: string): Promise<number | undefined> {
   try {
     const info = await stat(lockPath);
@@ -34,24 +60,22 @@ async function lockAgeMs(lockPath: string): Promise<number | undefined> {
  * 获取锁。锁文件存在时先看年龄：
  * 进程崩溃会留下锁文件；若不接管，之后所有裁决都要等满超时再失败，只能手工删文件。
  */
-async function acquireLock(lockPath: string, timeoutMs: number, staleMs: number): Promise<void> {
+async function acquireLock(lockPath: string, timeoutMs: number, staleMs: number): Promise<string> {
   const startedAt = Date.now();
   while (true) {
-    try {
-      await writeFile(lockPath, `${process.pid}\n${randomUUID()}\n`, { flag: 'wx' });
-      return;
-    } catch {
-      const age = await lockAgeMs(lockPath);
-      if (age !== undefined && age > staleMs) {
-        // 崩溃残留：先删掉，下一轮重新独占创建。
-        await rm(lockPath, { force: true });
-        continue;
-      }
-      if (Date.now() - startedAt > timeoutMs) {
-        throw new Error(`等待裁决写入锁超时（${timeoutMs}ms）：${lockPath}`);
-      }
-      await sleep(LOCK_RETRY_DELAY_MS + Math.floor(Math.random() * 20));
+    const token = await writeLock(lockPath);
+    if (token !== undefined) return token;
+
+    const age = await lockAgeMs(lockPath);
+    if (age !== undefined && age > staleMs) {
+      // 崩溃残留：先删掉，下一轮重新独占创建。
+      await rm(lockPath, { force: true });
+      continue;
     }
+    if (Date.now() - startedAt > timeoutMs) {
+      throw new Error(`等待裁决写入锁超时（${timeoutMs}ms）：${lockPath}`);
+    }
+    await sleep(LOCK_RETRY_DELAY_MS + Math.floor(Math.random() * 20));
   }
 }
 
@@ -77,10 +101,10 @@ export async function appendAdjudicationToFile(
 ): Promise<void> {
   await mkdir(dirname(path), { recursive: true });
   const lockPath = `${path}.lock`;
-  await acquireLock(lockPath, options.lockTimeoutMs ?? LOCK_TIMEOUT_MS, options.staleLockMs ?? STALE_LOCK_MS);
+  const token = await acquireLock(lockPath, options.lockTimeoutMs ?? LOCK_TIMEOUT_MS, options.staleLockMs ?? STALE_LOCK_MS);
   try {
     await appendFile(path, adjudicationLine(event), { encoding: 'utf8', flag: 'a' });
   } finally {
-    await rm(lockPath, { force: true });
+    await releaseLock(lockPath, token);
   }
 }

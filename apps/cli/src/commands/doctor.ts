@@ -66,7 +66,9 @@ export async function runDoctorCommand(options: DoctorOptions): Promise<number> 
       return 0;
     }
 
-    // 安全恢复：只依据磁盘上的 Markdown 重建派生索引，再重跑 L0。
+    // 安全恢复：先把写写中断留下的临时文件清掉，再依据磁盘 Markdown 重建派生索引，最后重跑 L0。
+    const { cleanupTempFiles } = await import('@lintwiki/core/recovery/temp-files');
+    const removedTempFiles = await cleanupTempFiles(options.cwd);
     const repaired = await repairIndex({ config, store: workspace.store, baseDir: options.cwd });
     const lint = await runLintSuite({ config, store: workspace.store, baseDir: options.cwd });
     await markRecovered(options.cwd, report.runId);
@@ -75,6 +77,7 @@ export async function runDoctorCommand(options: DoctorOptions): Promise<number> 
       `恢复完成：${report.runId}\n` +
         `- 来源索引 ${repaired.sources} 条（清理 ${repaired.deletedSources} 条）\n` +
         `- 页面索引 ${repaired.pages} 个，区块索引 ${repaired.blocks} 个\n` +
+        (removedTempFiles > 0 ? `- 清理中断残留的临时文件 ${removedTempFiles} 个\n` : '') +
         `- 重新检查 ${lint.checkedPages} 个页面，新增问题 ${lint.created} 条\n` +
         'Markdown 未被修改。\n',
     );

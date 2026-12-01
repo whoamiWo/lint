@@ -100,7 +100,9 @@ describe('恢复检查 inspectRecovery', () => {
     expect(report.blockers.length).toBeGreaterThan(0);
   });
 
-  it('发现残留临时文件时阻止自动恢复', async () => {
+  it('发现残留临时文件时仍可恢复，并如实报出数量', async () => {
+    // 临时文件是写写中断的残留，可安全自动清理（见 recovery/temp-files.ts）。
+    // 旧行为把它当阻断条件，于是一次强杀进程就让恢复永久不可用。
     const root = await setupWorkspace({ 'a.md': 'new\n' });
     await writeFile(join(root, 'wiki', 'a.md.lintwiki-tmp-123'), 'partial');
     await createJournal(root, {
@@ -113,7 +115,7 @@ describe('恢复检查 inspectRecovery', () => {
 
     const report = await inspectRecovery(root, { runId: 'r5', hashOf: () => 'H_NEW' });
     expect(report.tempFiles.length).toBeGreaterThan(0);
-    expect(report.status).toBe('failed_unsafe');
+    expect(report.status).toBe('recoverable');
   });
 
   it('journal 不存在时返回明确原因而不是抛异常', async () => {

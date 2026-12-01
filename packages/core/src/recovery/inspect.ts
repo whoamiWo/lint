@@ -3,6 +3,7 @@ import { readFile, readdir } from 'node:fs/promises';
 import { join, normalize, resolve } from 'node:path';
 import { loadJournal } from './journal.js';
 import { isWithinPath } from '../fs/path-guard.js';
+import { findTempFiles } from './temp-files.js';
 
 export type RecoveryReportStatus = 'missing-journal' | 'completed' | 'recoverable' | 'not_applied' | 'failed_unsafe';
 export type RecoveryFileState = 'before' | 'after' | 'changed' | 'missing' | 'invalid_path';
@@ -38,21 +39,6 @@ async function defaultHash(root: string, relativePath: string): Promise<string |
   if (!isWithinPath(wikiRoot, target) || !existsSync(target)) return null;
   const { sha256 } = await import('../markdown/scan.js');
   return sha256(await readFile(target));
-}
-
-async function findTempFiles(root: string): Promise<string[]> {
-  const result: string[] = [];
-  const wikiRoot = resolve(root, 'wiki');
-  async function walk(directory: string): Promise<void> {
-    if (!existsSync(directory)) return;
-    for (const entry of await readdir(directory, { withFileTypes: true })) {
-      const target = join(directory, entry.name);
-      if (entry.isDirectory()) await walk(target);
-      else if (entry.name.includes('.lintwiki-tmp-')) result.push(target);
-    }
-  }
-  await walk(wikiRoot);
-  return result;
 }
 
 export async function inspectRecovery(root: string, options: InspectRecoveryOptions): Promise<RecoveryReport> {
@@ -92,8 +78,9 @@ export async function inspectRecovery(root: string, options: InspectRecoveryOpti
     if (state === 'changed') blockers.push(`文件已被再次人工修改：${file.path}`);
   }
 
+  // 临时文件不算 blocker：它们是写入中断的残留，可安全自动清理（见 cleanupTempFiles）。
+  // 把它们当阻断条件会让一次强杀进程永久废掉恢复功能。
   const tempFiles = await findTempFiles(root);
-  if (tempFiles.length > 0) blockers.push(`存在未清理的临时文件：${tempFiles.length} 个`);
 
   let status: RecoveryReportStatus = 'recoverable';
   if (blockers.length > 0 || files.some((file) => file.state === 'invalid_path' || file.state === 'missing' || file.state === 'changed')) {

@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
+import { existsSync } from 'node:fs';
 import { mkdtemp, readFile, readdir, rm, stat, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -113,5 +114,66 @@ describe('JSONL 锁的崩溃恢复', () => {
     // 未写入任何内容，锁文件保持原样留给持锁进程。
     await expect(readFile(path, 'utf8')).rejects.toThrow();
     expect(await readdir(root)).toEqual(['adjudications.jsonl.lock']);
+  });
+});
+
+describe('锁释放只删自己的锁', () => {
+  it('接管后的锁不会被原持有者误删', async () => {
+    // 回归：finally 无条件 rm(lockPath)。
+    // 进程 A 卡住超过陈旧阈值，B 接管并创建自己的锁；A 恢复后释放，
+    // 删掉的其实是 B 的锁 —— 互斥彻底失效，第三方立刻能与 B 并发写。
+    const { releaseLock, writeLock } = await import('../src/adjudication/append');
+    const dir = await mkdtemp(join(tmpdir(), 'lintwiki-lock-owner-'));
+    try {
+      const lockPath = join(dir, 'adjudications.jsonl.lock');
+      const mine = await writeLock(lockPath);
+      expect(mine).toBeTruthy();
+
+      // 模拟「别人接管」：内容换成对方的 token。
+      await writeFile(lockPath, 'other-owner\n');
+      await releaseLock(lockPath, mine!);
+
+      // 别人的锁必须还在。
+      expect(await readFile(lockPath, 'utf8')).toContain('other-owner');
+    } finally {
+      await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
+    }
+  });
+
+  it('自己的锁会被清掉', async () => {
+    const { releaseLock, writeLock } = await import('../src/adjudication/append');
+    const dir = await mkdtemp(join(tmpdir(), 'lintwiki-lock-own-'));
+    try {
+      const lockPath = join(dir, 'adjudications.jsonl.lock');
+      const token = await writeLock(lockPath);
+      await releaseLock(lockPath, token!);
+      expect(existsSync(lockPath)).toBe(false);
+    } finally {
+      await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
+    }
+  });
+
+  it('并发追加不丢事件', async () => {
+    const { appendAdjudicationToFile } = await import('../src/adjudication/append');
+    const dir = await mkdtemp(join(tmpdir(), 'lintwiki-lock-concurrent-'));
+    try {
+      const path = join(dir, 'adjudications.jsonl');
+      const event = (index: number) => ({
+        id: `e${index}`,
+        targetType: 'claim' as const,
+        targetKey: `k${index}`,
+        decision: 'accept' as const,
+        actor: 'test',
+        note: '',
+        evidenceSnapshotHash: 'h',
+        createdAt: '2026-01-01T00:00:00.000Z',
+      });
+      await Promise.all(Array.from({ length: 20 }, (_unused, index) => appendAdjudicationToFile(path, event(index))));
+      const lines = (await readFile(path, 'utf8')).trim().split('\n');
+      expect(lines).toHaveLength(20);
+      lines.forEach((line) => expect(() => JSON.parse(line)).not.toThrow());
+    } finally {
+      await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
+    }
   });
 });
