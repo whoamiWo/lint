@@ -6,6 +6,13 @@ export interface SetupPayload {
   pageMapping: { strategy: string };
 }
 
+/**
+ * 向导默认值。必须选一个「不需要预置数据就能工作」的策略：
+ * frontmatter 要求每个文件写 wiki_page，explicit 要求手写映射表，
+ * 两者若被默认选中，用户走完向导只会得到一个空 Wiki。
+ */
+export const SETUP_DEFAULTS = { strategy: 'directory' } as const;
+
 export function SetupWizard({
   onSubmit,
   onComplete,
@@ -15,7 +22,7 @@ export function SetupWizard({
 }) {
   const [sources, setSources] = useState('sources');
   const [wiki, setWiki] = useState('wiki');
-  const [strategy, setStrategy] = useState('frontmatter');
+  const [strategy, setStrategy] = useState<string>(SETUP_DEFAULTS.strategy);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
 
@@ -50,10 +57,14 @@ export function SetupWizard({
         <label className="block text-sm">
           页面映射
           <select className="mt-1 w-full rounded border px-3 py-2" value={strategy} onChange={(event) => setStrategy(event.target.value)}>
-            <option value="frontmatter">读取 frontmatter 的 wiki_page</option>
-            <option value="directory">按目录结构推导</option>
-            <option value="explicit">使用显式映射表</option>
+            <option value="directory">按目录结构推导（无需任何前置设置）</option>
+            <option value="frontmatter">读取 frontmatter 的 wiki_page（每个文件需自行填写）</option>
           </select>
+          <span className="mt-1 block text-[11px] text-slate-500">
+            {strategy === 'frontmatter'
+              ? '文件里没有 wiki_page 时不会被生成，可在完成后再改配置。'
+              : '按文件路径生成页面标题，适合直接导入现有 Markdown。'}
+          </span>
         </label>
         {error && <p className="rounded bg-red-50 p-2 text-sm text-red-700">{error}</p>}
         <button type="button" className="w-full rounded bg-slate-900 px-4 py-2 text-sm text-white disabled:opacity-40" disabled={busy} onClick={() => void submit()}>

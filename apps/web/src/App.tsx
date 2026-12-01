@@ -10,6 +10,7 @@ import { IssueList, type IssueView } from './components/IssueList';
 import { PageDetail, type PageView } from './components/PageDetail';
 import { PlanReview, type PlanView } from './components/PlanReview';
 import { StatusBar, type StatusSummary } from './components/StatusBar';
+import { loadOverview } from './overview';
 
 type Phase = { kind: 'idle' } | { kind: 'busy'; what: string } | { kind: 'error'; message: string; hint?: string };
 
@@ -37,18 +38,21 @@ export function App() {
   }, [initialToken]);
 
   const refresh = useCallback(async () => {
-    const [statusBody, issueBody, recoveryBody, claimBody, conflictBody] = await Promise.all([
-      api.status(),
-      api.issues(),
-      api.recovery(),
-      api.claims(),
-      api.conflicts(),
-    ]);
-    setStatus(statusBody as StatusSummary);
-    setIssues((issueBody.issues as unknown as IssueView[]).filter((issue) => issue.status === 'open'));
-    setClaims(claimBody);
-    setConflicts(conflictBody.conflicts);
-    setRecovery(recoveryBody.reports as unknown as RecoveryReportView[]);
+    // 初始化向导阶段只拉 status：其余接口处于未初始化拒绝态，
+    // 并行拉取会让整批失败，连「需要初始化」这个事实一起丢掉。
+    const bundle = await loadOverview(api);
+    setStatus(bundle.status as StatusSummary);
+    if (bundle.needsInit) {
+      setIssues([]);
+      setClaims([]);
+      setConflicts([]);
+      setRecovery([]);
+      return;
+    }
+    setIssues((bundle.issues as unknown as IssueView[]).filter((issue) => issue.status === 'open'));
+    setClaims(bundle.claims as ClaimView[]);
+    setConflicts(bundle.conflicts as ConflictView[]);
+    setRecovery(bundle.recovery as unknown as RecoveryReportView[]);
   }, [api]);
 
   useEffect(() => {
