@@ -42,8 +42,11 @@ export function extractEntries(
 ): ExtractionResult {
   const maxEntries = options.maxEntries ?? DEFAULT_MAX_ENTRIES;
   const maxEntryLength = options.maxEntryLength ?? DEFAULT_MAX_ENTRY_LENGTH;
-  const frontmatter = parseFrontmatter(input.raw);
-  const lines = input.raw.split(/\r?\n/);
+  // 无 frontmatter 时 parseFrontmatter 返回 body=原文（含 BOM）。
+  // 这里统一剥掉 BOM：否则首行 `\uFEFF# 标题` 匹配不到一级标题正则，标题退回文件名。
+  const raw = input.raw.startsWith('\uFEFF') ? input.raw.slice(1) : input.raw;
+  const frontmatter = parseFrontmatter(raw);
+  const lines = raw.split(/\r?\n/);
 
   const entries: ExtractedEntry[] = [];
   let truncated = false;

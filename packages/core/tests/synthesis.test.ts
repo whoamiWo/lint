@@ -86,3 +86,16 @@ describe('local-deterministic 合成', () => {
     expect(page).toContain('<!-- wiki:auto:end key=entries -->');
   });
 });
+
+describe('BOM 文件的标题', () => {
+  it('带 BOM 且没有 frontmatter 时仍能从一级标题取标题', () => {
+    // 回归：parseFrontmatter 对「无 frontmatter」返回 body=原文（含 BOM），
+    // extractEntries 扫描原文首行 `\uFEFF# 缓存决策` 匹配不到 /^#\s/，
+    // 标题退回文件名，用户看到 cache 而不是「缓存决策」。
+    const raw = '\uFEFF# 缓存决策\n\n## 要点\n- 使用 Redis 缓存。\n';
+    const result = extractEntries({ relativePath: 'cache.md', raw });
+
+    expect(result.title).toBe('缓存决策');
+    expect(result.entries).toEqual([{ text: '使用 Redis 缓存。', line: 4 }]);
+  });
+});

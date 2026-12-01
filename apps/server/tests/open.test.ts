@@ -130,7 +130,9 @@ describe('打开系统窗口的容错', () => {
     };
     await openExternally('C:/wiki', { platform: 'win32', exec });
     expect(calls.map((call) => call.command)).toEqual(['explorer.exe', 'powershell.exe']);
-    expect(calls[1]?.args).toContain('C:/wiki');
+    // 命令与路径必须在同一条 argv 里（PowerShell 会拼接 -Command 后的参数），
+    // 且路径被单引号包裹。只断言「args 包含路径」无法防止拼接问题回归。
+    expect(calls[1]?.args).toEqual(['-NoProfile', '-Command', "Invoke-Item -LiteralPath 'C:/wiki'"]);
     // 仍然不把路径交给 cmd，避免命令注入。
     expect(calls.some((call) => call.command === 'cmd.exe')).toBe(false);
   });
@@ -171,5 +173,40 @@ describe('打开系统窗口的容错', () => {
     expect(error.code).toBe('OPEN_FAILED');
     expect(error.message).toBe(ERROR_MESSAGES.OPEN_FAILED);
     expect(error.details).toEqual({ path: 'C:/wiki' });
+  });
+});
+
+describe('PowerShell 回退的路径传递', () => {
+  it('整条命令作为单个参数传递，含空格的路径不被拆成两个 token', async () => {
+    // 回归：-Command 之后的 argv 会被 PowerShell 用空格拼成脚本文本再解析，
+    // 所以 'Invoke-Item -LiteralPath C:/my wiki' 里的空格把路径一分为二，
+    // 回退在最需要它的时候（受限环境）必然失败。
+    const calls: Array<{ command: string; args: readonly string[] }> = [];
+    const exec = async (command: string, args: readonly string[]) => {
+      calls.push({ command, args });
+      if (command === 'explorer.exe') throw Object.assign(new Error('ENOENT'), { code: 'ENOENT' });
+    };
+
+    await openExternally('C:/my wiki', { platform: 'win32', exec });
+
+    expect(calls[1]?.command).toBe('powershell.exe');
+    expect(calls[1]?.args).toEqual(['-NoProfile', '-Command', "Invoke-Item -LiteralPath 'C:/my wiki'"]);
+  });
+
+  it('路径里的单引号被转义成两个单引号，不会闭合字符串注入命令', async () => {
+    // 回归：路径含 ' 时直接拼进单引号字符串会提前闭合，
+    // 例如 "C:/Bob's; Remove-Item -Recurse C:/x" 会变成可执行脚本。
+    const calls: Array<{ command: string; args: readonly string[] }> = [];
+    const exec = async (command: string, args: readonly string[]) => {
+      calls.push({ command, args });
+      if (command === 'explorer.exe') throw Object.assign(new Error('ENOENT'), { code: 'ENOENT' });
+    };
+
+    await openExternally("C:/Bob's wiki; calc", { platform: 'win32', exec });
+
+    const script = calls[1]?.args[2] ?? '';
+    expect(script).toBe("Invoke-Item -LiteralPath 'C:/Bob''s wiki; calc'");
+    // 单引号必须是成对转义，不能出现未转义的闭合引号后接命令。
+    expect(script.split("''").length).toBe(2);
   });
 });

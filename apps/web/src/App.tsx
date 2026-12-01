@@ -11,17 +11,12 @@ import { PageDetail, type PageView } from './components/PageDetail';
 import { PlanReview, type PlanView } from './components/PlanReview';
 import { StatusBar, type StatusSummary } from './components/StatusBar';
 import { loadOverview } from './overview';
+import { describeFailure } from './error-phase';
 
 type Phase =
   | { kind: 'idle' }
   | { kind: 'busy'; what: string }
   | { kind: 'error'; message: string; hint?: string; detail?: string };
-
-/** 错误细节里的路径可直接贴给用户，界面不用猜。 */
-function detailPath(details: Record<string, unknown> | undefined): string | undefined {
-  const path = details?.path;
-  return typeof path === 'string' && path.length > 0 ? path : undefined;
-}
 
 export function App() {
   const initialToken = typeof window === 'undefined' ? '' : new URLSearchParams(window.location.search).get('token') ?? '';
@@ -67,9 +62,7 @@ export function App() {
   useEffect(() => {
     if (!connected) return;
     void refresh().catch((error: unknown) => {
-      if (error instanceof ApiError) {
-        setPhase({ kind: 'error', message: error.message, ...(error.hint ? { hint: error.hint } : {}), ...(detailPath(error.details) ? { detail: detailPath(error.details) } : {}) });
-      }
+      setPhase({ kind: 'error', ...describeFailure(error) });
     });
   }, [connected, refresh]);
 
@@ -79,16 +72,7 @@ export function App() {
       await work();
       setPhase({ kind: 'idle' });
     } catch (error) {
-      if (error instanceof ApiError) {
-        setPhase({
-          kind: 'error',
-          message: error.message,
-          ...(error.code === 'PLAN_STALE' ? { hint: '请重新预览变更后再应用。' } : error.hint ? { hint: error.hint } : {}),
-          ...(detailPath(error.details) ? { detail: detailPath(error.details) } : {}),
-        });
-      } else {
-        setPhase({ kind: 'error', message: '操作失败，请重试。' });
-      }
+      setPhase({ kind: 'error', ...describeFailure(error) });
     }
   }
 

@@ -35,7 +35,6 @@ describe('静态资源服务', () => {
 
     const directory = await fetch(`${instance.url}/assets/`);
     expect([200, 401, 404]).toContain(directory.status);
-    expect(directory.status).not.toBe(500);
 
     const health = await fetch(`${instance.url}/health`, { headers: { authorization: `Bearer ${TOKEN}` } });
     expect(health.status).toBe(200);

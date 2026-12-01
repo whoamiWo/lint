@@ -80,9 +80,19 @@ export function openFailed(error: unknown, path: string): LintWikiError {
 
 /**
  * explorer.exe 即使成功也返回退出码 1，因此 Windows 上把 1 视为成功。
- * 其他失败（如 PATH 里没有 explorer.exe、被安全策略拦截）回退到 PowerShell，
- * 仍然不经过 cmd.exe：路径作为独立参数传递，不参与命令字符串拼接。
+ * 其他失败（如 PATH 里没有 explorer.exe、被安全策略拦截）回退到 PowerShell。
+ *
+ * PowerShell -Command 之后的 argv 会被用空格拼成一段脚本文本再解析，
+ * 所以路径必须：
+ *   1) 与命令写进同一个 argv 元素；
+ *   2) 用单引号包裹，并把路径里的 ' 转义为 ''。
+ * 否则含空格的路径被拆成两个 token（回退必失败），
+ * 含 ' 或 ; 的路径会闭合字符串甚至注入命令——这正是当初弃用 cmd.exe 的原因。
  */
+function powershellInvoke(path: string): string {
+  return `Invoke-Item -LiteralPath '${path.replaceAll("'", "''")}'`;
+}
+
 export async function openExternally(path: string, options: OpenExternallyOptions = {}): Promise<void> {
   const platform = options.platform ?? process.platform;
   const { command, args } = openCommandFor(path, platform);
@@ -93,7 +103,7 @@ export async function openExternally(path: string, options: OpenExternallyOption
     if (platform === 'win32' && isExitCodeOne(error)) return;
     if (platform === 'win32') {
       try {
-        await exec('powershell.exe', ['-NoProfile', '-Command', 'Invoke-Item', '-LiteralPath', path]);
+        await exec('powershell.exe', ['-NoProfile', '-Command', powershellInvoke(path)]);
         return;
       } catch {
         // 保留 explorer.exe 的原始错误：它更可能是用户环境下真正缺失的东西。
