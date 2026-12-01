@@ -13,7 +13,7 @@
 | `LintWiki-0.3.0-windows-x64.zip.sha256` | 校验和 |
 
 ```
-SHA256  b6d725f6a06a8730e25290ad7635be7e7a4373a1f4a342e2d5ddb68b34845d3d
+SHA256  13f06c8321919bfe40ee3690fa1a5e8dc35c9ded1f0f8134c849258e0ebf596e
 ```
 
 ```powershell
@@ -63,6 +63,8 @@ Get-FileHash .\LintWiki-0.3.0-windows-x64.zip -Algorithm SHA256
 | 应用变更不记运行历史 | `/api/runs` 几乎永远为空，用户不知道上次应用是什么时候、成了没有 |
 | `batch.maxPagesPerBatch` 从未生效 | 配置项形同虚设，大导入无法分批 |
 | 重建索引后新页面生成不出来 | `doctor --recover` 后预览显示「无变化」，页面永远出不来 |
+| 页面详情不显示链接与自身问题 | 互链关系看不见，也不知道这页有什么问题 |
+| 三个核心模块零测试 | `inline`（链接保留）、`node-sqlite`（事务回滚）、`remote-base`（成本计算）无直接测试 |
 
 ### 体验改进
 
@@ -73,8 +75,8 @@ Get-FileHash .\LintWiki-0.3.0-windows-x64.zip -Algorithm SHA256
 ## 验证情况
 
 ```text
-架构约束     188 模块 / 731 依赖 → 0 违规
-单元/集成    81 文件 / 464 测试 → 全绿
+架构约束     193 模块 / 738 依赖 → 0 违规
+单元/集成    85 文件 / 487 测试 → 全绿
 发布验证     verify:portable 全通过（在含中文与空格的路径下运行）
 ```
 

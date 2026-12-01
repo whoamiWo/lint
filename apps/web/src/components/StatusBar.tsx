@@ -1,4 +1,5 @@
 import { describeLastRun, type RunView } from '../run-history';
+import { summarizeTotals, type TotalsView } from '../page-extras';
 
 export interface StatusSummary {
   workspace?: string;
@@ -6,7 +7,7 @@ export interface StatusSummary {
   needsInit?: boolean;
   versions?: { app?: string; node?: string; schema?: number };
   counts?: { error: number; warning: number; info: number };
-  totals?: { sources?: number; pages?: number; issues?: number; muted?: number; resolved?: number };
+  totals?: TotalsView;
   /** 最近几次运行；界面只展示最近一条，让用户知道上次操作的时间与结果。 */
   recentRuns?: RunView[];
 }
@@ -23,6 +24,7 @@ export function StatusBar({
   const counts = status.counts ?? { error: 0, warning: 0, info: 0 };
   const versions = status.versions;
   const lastRun = describeLastRun(status.recentRuns, new Date());
+  const scale = summarizeTotals(status.totals);
 
   return (
     <header className="flex flex-wrap items-start justify-between gap-3 border-b border-slate-200 pb-4">
@@ -30,6 +32,7 @@ export function StatusBar({
         <h1 className="text-xl font-semibold">LintWiki</h1>
         <p className="mt-1 text-xs text-slate-500">
           {status.workspace ?? '未选择工作区'} · 生成方式：{status.provider ?? '本地'}
+          {scale ? ` · ${scale}` : ''}
         </p>
         {versions && (
           <p className="mt-1 text-[11px] text-slate-400">

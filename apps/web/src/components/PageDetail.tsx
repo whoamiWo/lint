@@ -1,3 +1,5 @@
+import { groupLinks } from '../page-extras';
+
 export interface BlockView {
   key: string;
   startLine: number;
@@ -10,6 +12,15 @@ export interface BlockView {
   } | null;
 }
 
+export interface PageIssueView {
+  id: string;
+  ruleId: string;
+  severity: string;
+  line: number;
+  blockKey: string | null;
+  message: string;
+}
+
 export interface PageView {
   pageKey: string;
   path: string;
@@ -18,6 +29,8 @@ export interface PageView {
   links: Array<{ kind: string; target: string; line: number }>;
   sources: Array<{ path: string; title: string | null }>;
   claims?: Array<{ text: string; sourcePath: string; startLine: number }>;
+  /** 该页当前的问题；接口一直返回，详情页现在直接列出来。 */
+  issues?: PageIssueView[];
 }
 
 export function PageDetail({
@@ -98,6 +111,47 @@ export function PageDetail({
           </ul>
         </div>
       )}
+
+      {page.issues && page.issues.length > 0 && (
+        <div className="mt-3 rounded border border-amber-200 bg-amber-50 p-3">
+          <h3 className="text-xs font-medium text-amber-900">这一页需要处理的问题</h3>
+          <ul className="mt-2 space-y-1 text-xs text-amber-900">
+            {page.issues.map((issue) => (
+              <li key={issue.id}>
+                第 {issue.line} 行{issue.blockKey ? ` · ${issue.blockKey}` : ''}：{issue.message}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+
+      {(() => {
+        const grouped = groupLinks(page.links);
+        if (grouped.internal.length === 0 && grouped.external.length === 0) return null;
+        return (
+          <div className="mt-3 rounded border border-slate-200 p-3 text-xs">
+            <h3 className="font-medium text-slate-700">
+              链接{grouped.anchors > 0 ? `（另有 ${grouped.anchors} 处页内跳转）` : ''}
+            </h3>
+            {grouped.internal.length > 0 && (
+              <ul className="mt-2 space-y-1 text-slate-600">
+                {grouped.internal.map((link) => (
+                  <li key={`${link.kind}:${link.target}:${link.line}`}>
+                    第 {link.line} 行 → {link.target}
+                  </li>
+                ))}
+              </ul>
+            )}
+            {grouped.external.length > 0 && (
+              <ul className="mt-2 space-y-1 break-all text-slate-500">
+                {grouped.external.map((link) => (
+                  <li key={`ext:${link.target}:${link.line}`}>第 {link.line} 行 → {link.target}</li>
+                ))}
+              </ul>
+            )}
+          </div>
+        );
+      })()}
 
       <pre className="mt-3 max-h-80 overflow-auto rounded bg-slate-50 p-3 text-[11px] leading-relaxed">
         {page.content}
