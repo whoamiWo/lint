@@ -12,7 +12,16 @@ import { PlanReview, type PlanView } from './components/PlanReview';
 import { StatusBar, type StatusSummary } from './components/StatusBar';
 import { loadOverview } from './overview';
 
-type Phase = { kind: 'idle' } | { kind: 'busy'; what: string } | { kind: 'error'; message: string; hint?: string };
+type Phase =
+  | { kind: 'idle' }
+  | { kind: 'busy'; what: string }
+  | { kind: 'error'; message: string; hint?: string; detail?: string };
+
+/** 错误细节里的路径可直接贴给用户，界面不用猜。 */
+function detailPath(details: Record<string, unknown> | undefined): string | undefined {
+  const path = details?.path;
+  return typeof path === 'string' && path.length > 0 ? path : undefined;
+}
 
 export function App() {
   const initialToken = typeof window === 'undefined' ? '' : new URLSearchParams(window.location.search).get('token') ?? '';
@@ -58,7 +67,9 @@ export function App() {
   useEffect(() => {
     if (!connected) return;
     void refresh().catch((error: unknown) => {
-      if (error instanceof ApiError) setPhase({ kind: 'error', message: error.message });
+      if (error instanceof ApiError) {
+        setPhase({ kind: 'error', message: error.message, ...(error.hint ? { hint: error.hint } : {}), ...(detailPath(error.details) ? { detail: detailPath(error.details) } : {}) });
+      }
     });
   }, [connected, refresh]);
 
@@ -72,7 +83,8 @@ export function App() {
         setPhase({
           kind: 'error',
           message: error.message,
-          hint: error.code === 'PLAN_STALE' ? '请重新预览变更后再应用。' : undefined,
+          ...(error.code === 'PLAN_STALE' ? { hint: '请重新预览变更后再应用。' } : error.hint ? { hint: error.hint } : {}),
+          ...(detailPath(error.details) ? { detail: detailPath(error.details) } : {}),
         });
       } else {
         setPhase({ kind: 'error', message: '操作失败，请重试。' });
@@ -137,6 +149,9 @@ export function App() {
         <div className="rounded border border-red-200 bg-red-50 p-3 text-sm text-red-800">
           {phase.message}
           {phase.hint ? <p className="mt-1 text-xs">{phase.hint}</p> : null}
+          {phase.detail ? (
+            <p className="mt-1 break-all text-xs font-mono text-red-700">{phase.detail}</p>
+          ) : null}
         </div>
       )}
 

@@ -4,9 +4,19 @@ export interface ApiClientOptions {
 }
 
 export class ApiError extends Error {
-  constructor(public readonly status: number, public readonly code: string, message: string) {
+  readonly hint?: string;
+  readonly details?: Record<string, unknown>;
+
+  constructor(
+    public readonly status: number,
+    public readonly code: string,
+    message: string,
+    extras?: { hint?: string; details?: Record<string, unknown> },
+  ) {
     super(message);
     this.name = 'ApiError';
+    if (extras?.hint !== undefined) this.hint = extras.hint;
+    if (extras?.details !== undefined) this.details = extras.details;
   }
 }
 
@@ -56,8 +66,18 @@ export function createApi(options: ApiClientOptions) {
         ...init.headers,
       },
     });
-    const body = (await response.json()) as T & { code?: string; message?: string };
-    if (!response.ok) throw new ApiError(response.status, body.code ?? 'HTTP_ERROR', body.message ?? '请求失败');
+    const body = (await response.json()) as T & {
+      code?: string;
+      message?: string;
+      hint?: string;
+      details?: Record<string, unknown>;
+    };
+    if (!response.ok) {
+      throw new ApiError(response.status, body.code ?? 'HTTP_ERROR', body.message ?? '请求失败', {
+        ...(body.hint !== undefined ? { hint: body.hint } : {}),
+        ...(body.details !== undefined ? { details: body.details } : {}),
+      });
+    }
     return body;
   }
 

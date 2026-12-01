@@ -118,3 +118,58 @@ describe('open 安全边界', () => {
     }
   });
 });
+
+describe('打开系统窗口的容错', () => {
+  it('explorer.exe 无法启动时回退到 PowerShell，仍然打开目标', async () => {
+    // 回归：受限环境里 explorer.exe 起不来（PATH 缺 C:\Windows、被策略拦截等），
+    // 以前直接抛错 → 界面只显示「读写文件时出错」，用户无从下手。
+    const calls: Array<{ command: string; args: readonly string[] }> = [];
+    const exec = async (command: string, args: readonly string[]) => {
+      calls.push({ command, args });
+      if (command === 'explorer.exe') throw Object.assign(new Error('spawn explorer.exe ENOENT'), { code: 'ENOENT' });
+    };
+    await openExternally('C:/wiki', { platform: 'win32', exec });
+    expect(calls.map((call) => call.command)).toEqual(['explorer.exe', 'powershell.exe']);
+    expect(calls[1]?.args).toContain('C:/wiki');
+    // 仍然不把路径交给 cmd，避免命令注入。
+    expect(calls.some((call) => call.command === 'cmd.exe')).toBe(false);
+  });
+
+  it('退出码 1 不触发回退', async () => {
+    const calls: string[] = [];
+    const exec = async (command: string) => {
+      calls.push(command);
+      throw Object.assign(new Error('exit 1'), { code: 1 });
+    };
+    await openExternally('C:/wiki', { platform: 'win32', exec });
+    expect(calls).toEqual(['explorer.exe']);
+  });
+
+  it('两种方式都失败时保留原始错误', async () => {
+    const exec = async (command: string) => {
+      throw Object.assign(new Error(`${command} 失败`), { code: 'ENOENT' });
+    };
+    await expect(openExternally('C:/wiki', { platform: 'win32', exec })).rejects.toThrow('explorer.exe 失败');
+  });
+
+  it('非 Windows 平台不做回退', async () => {
+    const calls: string[] = [];
+    const exec = async (command: string) => {
+      calls.push(command);
+      throw Object.assign(new Error('exit 4'), { code: 4 });
+    };
+    await expect(openExternally('/wiki', { platform: 'darwin', exec })).rejects.toThrow('exit 4');
+    expect(calls).toEqual(['open']);
+  });
+
+  it('打开失败映射成用户能读懂的 OPEN_FAILED，并带上路径', async () => {
+    const { openFailed } = await import('../src/open');
+    const { LintWikiError, ERROR_MESSAGES } = await import('@lintwiki/core');
+    const error = openFailed(Object.assign(new Error('spawn failed'), { code: 'ENOENT' }), 'C:/wiki');
+    expect(error).toBeInstanceOf(LintWikiError);
+    if (!(error instanceof LintWikiError)) throw new Error('类型不符');
+    expect(error.code).toBe('OPEN_FAILED');
+    expect(error.message).toBe(ERROR_MESSAGES.OPEN_FAILED);
+    expect(error.details).toEqual({ path: 'C:/wiki' });
+  });
+});

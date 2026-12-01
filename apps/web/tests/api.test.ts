@@ -108,3 +108,31 @@ describe('Web API 客户端', () => {
     expect(JSON.parse(String(calls[0]?.init.body))).toEqual({ confirm: true });
   });
 });
+
+describe('错误体里的提示与细节', () => {
+  it('保留服务端给的 hint 与 details，界面才能告诉用户该怎么做', async () => {
+    // 回归：ApiError 只留 message，「无法打开系统窗口」时不显示路径，
+    // 用户既不知道失败在哪，也没法手动打开。
+    mockFetch({
+      status: 500,
+      body: {
+        code: 'OPEN_FAILED',
+        message: '无法打开系统窗口。',
+        hint: '请手动在文件资源管理器中打开下方路径。',
+        details: { path: 'C:/wiki' },
+      },
+    });
+    const api = createApi({ token: 't' });
+    const error = (await api.open({ target: 'wiki' }).catch((cause: unknown) => cause)) as ApiError;
+    expect(error.hint).toBe('请手动在文件资源管理器中打开下方路径。');
+    expect(error.details).toEqual({ path: 'C:/wiki' });
+  });
+
+  it('没有 hint/details 时为 undefined，不编造文案', async () => {
+    mockFetch({ status: 400, body: { code: 'CONFIG_INVALID', message: '配置有误，无法继续。' } });
+    const api = createApi({ token: 't' });
+    const error = (await api.status().catch((cause: unknown) => cause)) as ApiError;
+    expect(error.hint).toBeUndefined();
+    expect(error.details).toBeUndefined();
+  });
+});

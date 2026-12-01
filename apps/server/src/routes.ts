@@ -29,7 +29,7 @@ import { buildMatchQuery } from '@lintwiki/core/search/tokenize';
 import { toHits } from '@lintwiki/core/search/search';
 import type { AdjudicationDecision, AdjudicationRequest } from '@lintwiki/core/adjudication/types';
 import type { BlockProvenanceRecord, LintIssueStatus } from '@lintwiki/core/ports/store';
-import { resolveOpenTarget, openExternally } from './open.js';
+import { openFailed, resolveOpenTarget, openExternally } from './open.js';
 import type { Workspace } from './workspace.js';
 import { initializeWorkspace } from './workspace.js';
 
@@ -352,7 +352,7 @@ async function openTarget(workspace: Workspace, body: unknown): Promise<ApiResul
     await openExternally(resolved.path);
     return ok({ ok: true, path: resolved.path });
   } catch (error) {
-    throw new LintWikiError('IO_ERROR', { cause: error, details: { path: resolved.path } });
+    throw openFailed(error, resolved.path);
   }
 }
 

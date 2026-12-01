@@ -16,6 +16,7 @@ export const ERROR_CODES = [
   'DB_ERROR',
   'MODEL_UNAVAILABLE',
   'RECOVERY_UNSAFE',
+  'OPEN_FAILED',
   'INTERNAL',
 ] as const;
 
@@ -36,6 +37,7 @@ export const ERROR_MESSAGES: Record<ErrorCode, string> = {
   DB_ERROR: '本地索引数据异常。',
   MODEL_UNAVAILABLE: '所选模型服务当前不可用。',
   RECOVERY_UNSAFE: '上次写入没有完成，且页面内容已被其他程序改动，无法自动恢复到一致状态。',
+  OPEN_FAILED: '无法打开系统窗口。',
   INTERNAL: '发生了内部错误。',
 };
 
@@ -54,6 +56,7 @@ export const ERROR_HINTS: Record<ErrorCode, string> = {
   DB_ERROR: '请关闭 LintWiki 后删除本地索引目录并重新扫描。',
   MODEL_UNAVAILABLE: '请检查模型配置或网络，或切换为本地生成方式。',
   RECOVERY_UNSAFE: '请先自行核对这些页面的内容，确认无误后再重新扫描并生成。',
+  OPEN_FAILED: '请手动在文件资源管理器中打开下方路径；若每次都无法打开，可能是系统限制或安全软件拦截。',
   INTERNAL: '请重试；若持续出现，请导出日志以便排查。',
 };
 
@@ -71,6 +74,7 @@ export const ERROR_HTTP_STATUS: Record<ErrorCode, number> = {
   DB_ERROR: 500,
   MODEL_UNAVAILABLE: 503,
   RECOVERY_UNSAFE: 409,
+  OPEN_FAILED: 500,
   INTERNAL: 500,
 };
 
@@ -89,6 +93,7 @@ export const ERROR_EXIT_CODE: Record<ErrorCode, number> = {
   DB_ERROR: 2,
   MODEL_UNAVAILABLE: 2,
   RECOVERY_UNSAFE: 2,
+  OPEN_FAILED: 2,
   INTERNAL: 2,
 };
 

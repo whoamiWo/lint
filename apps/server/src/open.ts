@@ -2,6 +2,7 @@ import { execFile } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { isWithinPath } from '@lintwiki/core/fs/path-guard';
+import { LintWikiError } from '@lintwiki/core';
 import { promisify } from 'node:util';
 import type { Workspace } from './workspace.js';
 
@@ -70,8 +71,17 @@ function isExitCodeOne(error: unknown): boolean {
 }
 
 /**
+ * 打开失败的统一出口：让「打不开资源管理器」与「读写文件失败」区分开，
+ * 并把路径带出去，用户能自己手动打开。
+ */
+export function openFailed(error: unknown, path: string): LintWikiError {
+  return new LintWikiError('OPEN_FAILED', { cause: error, details: { path } });
+}
+
+/**
  * explorer.exe 即使成功也返回退出码 1，因此 Windows 上把 1 视为成功。
- * 其他非零退出码仍然抛出，交给上层转成 IO_ERROR。
+ * 其他失败（如 PATH 里没有 explorer.exe、被安全策略拦截）回退到 PowerShell，
+ * 仍然不经过 cmd.exe：路径作为独立参数传递，不参与命令字符串拼接。
  */
 export async function openExternally(path: string, options: OpenExternallyOptions = {}): Promise<void> {
   const platform = options.platform ?? process.platform;
@@ -81,6 +91,15 @@ export async function openExternally(path: string, options: OpenExternallyOption
     await exec(command, args);
   } catch (error) {
     if (platform === 'win32' && isExitCodeOne(error)) return;
+    if (platform === 'win32') {
+      try {
+        await exec('powershell.exe', ['-NoProfile', '-Command', 'Invoke-Item', '-LiteralPath', path]);
+        return;
+      } catch {
+        // 保留 explorer.exe 的原始错误：它更可能是用户环境下真正缺失的东西。
+        throw error;
+      }
+    }
     throw error;
   }
 }
