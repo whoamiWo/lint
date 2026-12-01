@@ -75,6 +75,13 @@ describe('增量预览 plan', () => {
       path: 'b.md', contentHash: first.sourceHashes['b.md']!, size: 1, mtimeMs: 1,
       title: 'Beta', pageKey: 'topics/beta',
     });
+    // 「已入库」必须同时有页面记录与磁盘文件，才是真正的「已生成」状态；
+    // 只有 sources 记录而 pages 表为空，意味着从未生成过，预览会重新生成它。
+    for (const key of ['topics/alpha', 'topics/beta']) {
+      await ws.store.upsertPage({ pageKey: key, path: `${key}.md`, contentHash: 'h', updatedAt: '2026-01-01T00:00:00.000Z' });
+      await mkdir(join(ws.wiki, key, '..'), { recursive: true });
+      await writeFile(join(ws.wiki, `${key}.md`), '# 已有页面\n');
+    }
     await writeFile(join(ws.sources, 'a.md'), source('Alpha', '新事实'));
 
     const second = await buildPlan({ config: ws.config, store: ws.store, baseDir: root });

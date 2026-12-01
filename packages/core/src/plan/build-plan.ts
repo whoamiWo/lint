@@ -135,11 +135,16 @@ export async function buildPlan(options: BuildPlanOptions): Promise<CompilePlan>
     const currentPage = known?.pageKey ? await store.getPage(known.pageKey) : undefined;
     const currentPageText = currentPage ? await readIfExists(join(wikiDir, currentPage.path)) : undefined;
     const acceptedChanged = acceptedClaims.some((claim) => !currentPageText?.includes(claim.text));
-    const changed = known === undefined || known.contentHash !== file.contentHash || needsSynthesis || acceptedChanged;
+    // 「已入库但从未生成过页面」也要算变化：
+    // repairIndex 会给尚无对应页面的来源也写 pageKey，若只看 contentHash，
+    // 预览会判「无变化」，页面永远生成不出来（doctor --recover 后、分批导入时都会碰到）。
+    const neverGenerated = known !== undefined && known.pageKey !== null && currentPage === undefined;
+    const changed =
+      known === undefined || known.contentHash !== file.contentHash || needsSynthesis || acceptedChanged || neverGenerated;
     if (!changed) continue;
     changedSources.push({
       path: file.path,
-      kind: known === undefined || known.pageKey === null ? 'added' : 'modified',
+      kind: known === undefined || known.pageKey === null || neverGenerated ? 'added' : 'modified',
     });
   }
 
@@ -194,8 +199,28 @@ export async function buildPlan(options: BuildPlanOptions): Promise<CompilePlan>
     byPageKey.set(item.mapping.pageKey, list);
   }
 
-  for (const [pageKey, members] of [...byPageKey.entries()].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) {
-    members.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+  // 先筛出「本批需要处理」的页面，再按单批上限截断。
+  // maxPagesPerBatch 以前只存在于配置里、产品代码零引用，用户改它没有任何效果；
+  // 首次导入上百个文件时一次性生成，远端 provider 下会变成不可中断的长任务。
+  const pendingPages = [...byPageKey.entries()]
+    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+    .map(([pageKey, members]) => ({
+      pageKey,
+      members: members.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0)),
+    }))
+    .filter((entry) => entry.members.some((member) => changedPaths.has(member.path)));
+
+  const batchLimit = config.batch.maxPagesPerBatch;
+  const batchPages = pendingPages.slice(0, batchLimit);
+  const deferredPages = pendingPages.slice(batchLimit);
+  if (deferredPages.length > 0) {
+    warnings.push(
+      `本次只处理前 ${batchLimit} 个页面，还有 ${deferredPages.length} 个页面待生成。` +
+        '应用变更后再次预览会继续处理；也可以调大 .lintwiki/config.json 里的 batch.maxPagesPerBatch。',
+    );
+  }
+
+  for (const { pageKey, members } of batchPages) {
     const changedMembers = members.filter((member) => changedPaths.has(member.path));
     if (changedMembers.length === 0) continue;
 

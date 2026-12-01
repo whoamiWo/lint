@@ -63,13 +63,17 @@ export const configSchema = z
     providers: providersSchema.default({ default: 'local-deterministic' }),
     batch: z
       .object({
-        /** 首次导入是"创建尚不存在的页面"，需分批以免一次性长任务失败。 */
-        maxPagesPerBatch: z.number().int().min(1).max(200).default(20),
+        /**
+         * 单次预览最多处理多少个页面。
+         * 首次导入时用分批避开一次性长任务（远端 provider）；默认值足够大，
+         * 普通导入（数百页）不会被无故打断。
+         */
+        maxPagesPerBatch: z.number().int().min(1).max(2000).default(200),
         /** 超过该估算成本必须先获得用户确认。 */
         confirmAboveTokens: z.number().int().min(0).default(50_000),
       })
       .strict()
-      .default({ maxPagesPerBatch: 20, confirmAboveTokens: 50_000 }),
+      .default({ maxPagesPerBatch: 200, confirmAboveTokens: 50_000 }),
     extraction: z
       .object({
         /** 单个来源最多导入多少条条目；超出会被截断并在预览里提醒。 */

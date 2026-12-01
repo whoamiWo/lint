@@ -13,7 +13,7 @@
 | `LintWiki-0.3.0-windows-x64.zip.sha256` | 校验和 |
 
 ```
-SHA256  7976e7fa703a7932e2fb57fd0054ab8ded208daa04a23f8533f5561a0a922cb4
+SHA256  b6d725f6a06a8730e25290ad7635be7e7a4373a1f4a342e2d5ddb68b34845d3d
 ```
 
 ```powershell
@@ -61,6 +61,8 @@ Get-FileHash .\LintWiki-0.3.0-windows-x64.zip -Algorithm SHA256
 | 断链问题不说断在哪条链接 | 列表只有行号，得点进去才能看出目标 |
 | 条目上限 50 条写死 | 超出直接截断且提醒不说上限、也无法调整，用户只能手动拆文件 |
 | 应用变更不记运行历史 | `/api/runs` 几乎永远为空，用户不知道上次应用是什么时候、成了没有 |
+| `batch.maxPagesPerBatch` 从未生效 | 配置项形同虚设，大导入无法分批 |
+| 重建索引后新页面生成不出来 | `doctor --recover` 后预览显示「无变化」，页面永远出不来 |
 
 ### 体验改进
 
@@ -71,8 +73,8 @@ Get-FileHash .\LintWiki-0.3.0-windows-x64.zip -Algorithm SHA256
 ## 验证情况
 
 ```text
-架构约束     186 模块 / 715 依赖 → 0 违规
-单元/集成    79 文件 / 457 测试 → 全绿
+架构约束     188 模块 / 731 依赖 → 0 违规
+单元/集成    81 文件 / 464 测试 → 全绿
 发布验证     verify:portable 全通过（在含中文与空格的路径下运行）
 ```
 
