@@ -1,6 +1,7 @@
 import { execFile } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { resolve } from 'node:path';
+import { isWithinPath } from '@lintwiki/core/fs/path-guard';
 import { promisify } from 'node:util';
 import type { Workspace } from './workspace.js';
 
@@ -38,7 +39,7 @@ export function resolveOpenTarget(workspace: Workspace, target: OpenTarget, page
     return { ok: false, reason: '不支持的目标类型。' };
   }
 
-  if (!path.startsWith(workspace.root)) return { ok: false, reason: '目标不在工作区内。' };
+  if (!isWithinPath(workspace.root, path)) return { ok: false, reason: '目标不在工作区内。' };
   if (!existsSync(path)) return { ok: false, reason: '目标不存在，请先生成内容。' };
   return { ok: true, path };
 }

@@ -1,7 +1,7 @@
 import { existsSync } from 'node:fs';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
-import { configSchema, parseConfig, type LintWikiConfig } from '@lintwiki/core';
+import { configSchema, isWithinPath, parseConfig, type LintWikiConfig } from '@lintwiki/core';
 import { SqliteStore } from '@lintwiki/storage';
 
 export interface Workspace {
@@ -91,7 +91,7 @@ export async function initializeWorkspace(workspace: Workspace, options: InitOpt
 
   const sourcesDir = resolve(workspace.root, options.sources);
   const wikiDir = resolve(workspace.root, options.wiki);
-  if (!sourcesDir.startsWith(workspace.root) || !wikiDir.startsWith(workspace.root)) {
+  if (!isWithinPath(workspace.root, sourcesDir) || !isWithinPath(workspace.root, wikiDir)) {
     return { ok: false, reason: '目录必须位于工作区内。' };
   }
 

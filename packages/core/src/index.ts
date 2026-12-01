@@ -15,6 +15,7 @@ export type { ErrorCode, PublicError } from './errors/codes.js';
 export { parseBlocks, replaceBlockContent } from './markdown/block.js';
 export type { BlockParseError, BlockParseErrorCode, BlockSpan, ParseBlocksResult, ReplaceBlockResult } from './markdown/block.js';
 export { parseFrontmatter } from './markdown/frontmatter.js';
+export { isWithinPath } from './fs/path-guard.js';
 export { extractLinks, normalizeLinkTarget } from './markdown/links.js';
 export type { ExtractedLink, ExtractedLinkKind } from './markdown/links.js';
 export type { FrontmatterResult } from './markdown/frontmatter.js';

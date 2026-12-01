@@ -7,6 +7,7 @@ import { parseBlocks, replaceBlockContent } from '../markdown/block.js';
 import { parseFrontmatter } from '../markdown/frontmatter.js';
 import { isIgnored, scanMarkdown, sha256 } from '../markdown/scan.js';
 import { resolvePageKey } from '../mapping/page-key.js';
+import { isWithinPath } from '../fs/path-guard.js';
 import { renderEntries, renderPageSkeleton, renderSummary } from '../page/render.js';
 import type { SourceSnapshot, StorePort } from '../ports/store.js';
 import { extractEntries } from '../synth/local-deterministic.js';
@@ -161,9 +162,9 @@ export async function applySlice(options: ApplySliceOptions): Promise<ApplySlice
 
       const pageRelative = `${mapping.pageKey}.md`;
       const pageAbsolute = join(wikiDir, pageRelative);
-      const relativeToWiki = resolve(pageAbsolute).startsWith(resolve(wikiDir));
+      const withinWiki = isWithinPath(wikiDir, pageAbsolute);
 
-      if (!relativeToWiki) {
+      if (!withinWiki) {
         result.skipped.push({ path: file.path, reason: 'invalid_page_key' });
         continue;
       }

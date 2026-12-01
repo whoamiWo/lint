@@ -13,7 +13,7 @@
  *
  * 平台：Windows x64（P0 目标）。
  */
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { cp, mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -51,6 +51,58 @@ function expectOk(result, label) {
 
 function assert(condition, message) {
   if (!condition) throw new Error(message);
+}
+
+/**
+ * 直接对打包后的 server 发请求，验证年货箱本身（而不是源码）的边界：
+ * 1. 编码的 .. 不能读出 wiki 目录；
+ * 2. 无口令访问数据接口返回 401。
+ */
+async function checkServedBundle(appDir, workspace) {
+  const child = spawn(join(appDir, 'node.exe'), [
+    join(appDir, 'lintwiki.mjs'),
+    'serve',
+    '--root', workspace,
+    '--port', String(7400 + Math.floor(Math.random() * 200)),
+    '--no-open',
+    '--web-root', join(appDir, 'web'),
+  ], { env: cleanEnv(), stdio: ['ignore', 'pipe', 'pipe'] });
+
+  let buffer = '';
+  const ready = new Promise((resolveReady, rejectReady) => {
+    const timer = setTimeout(() => rejectReady(new Error(`等待服务启动超时：\n${buffer}`)), 20000);
+    child.stdout.on('data', (chunk) => {
+      buffer += String(chunk);
+      const match = /(http:\/\/127\.0\.0\.1:\d+\/\?token=[0-9a-f]+)/.exec(buffer);
+      if (match) {
+        clearTimeout(timer);
+        resolveReady(match[1]);
+      }
+    });
+    child.once('exit', (code) => {
+      clearTimeout(timer);
+      rejectReady(new Error(`服务提前退出（${code}）：\n${buffer}`));
+    });
+  });
+
+  try {
+    const url = await ready;
+    const token = new URL(url).searchParams.get('token');
+
+    const unauthorized = await fetch(`${url.split('/?')[0]}/api/status`);
+    assert(unauthorized.status === 401, `无口令访问 /api/status 返回 ${unauthorized.status}，预期 401`);
+
+    const traversal = await fetch(`${url.split('/?')[0]}/api/pages/..%2Fsources%2Fsecret`, {
+      headers: { authorization: `Bearer ${token}` },
+    });
+    assert(traversal.status === 404, `路径穿越返回 ${traversal.status}，预期 404`);
+    const body = await traversal.text();
+    assert(!body.includes('不应返回'), '路径穿越读到了 wiki 之外的内容');
+
+    return ['编码 .. 穿越被拒', '通过'];
+  } finally {
+    child.kill();
+  }
 }
 
 async function main() {
@@ -123,6 +175,9 @@ async function main() {
     const rebuilt = JSON.parse(expectOk(run(appDir, ['search', '缓存', '--json', '--root', workspace]), '删库后 search'));
     assert(rebuilt.hits.length > 0, '删库重建后搜索无结果');
     report.push(['删索引后重建', '通过']);
+
+    await writeFile(join(workspace, 'sources', 'secret.md'), '# 不应返回\n');
+    report.push(await checkServedBundle(appDir, workspace));
 
     console.log('\n绿色包干净环境验证：');
     for (const [name, value] of report) console.log(`  ${name}: ${value}`);

@@ -1,6 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { extname, join, normalize, resolve } from 'node:path';
+import { isWithinPath } from '@lintwiki/core/fs/path-guard';
 
 export interface StaticOptions {
   /** Web 构建产物目录；不存在时不提供静态资源。 */
@@ -27,7 +28,7 @@ export async function serveStatic(root: string, pathname: string): Promise<{ sta
   const relative = pathname === '/' || pathname === '' ? 'index.html' : pathname.replace(/^\/+/, '');
   const target = normalize(join(rootAbsolute, relative));
 
-  if (!target.startsWith(rootAbsolute)) return undefined;
+  if (!isWithinPath(rootAbsolute, target)) return undefined;
 
   let path = target;
   if (!existsSync(path)) {

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { mkdtemp, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, readdir, rm, stat, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { appendAdjudicationToFile } from '../src/adjudication/append';
@@ -78,5 +78,40 @@ describe('JSONL 并发追加', () => {
     const path = join(root, 'nested', 'deeper', 'adjudications.jsonl');
     await appendAdjudicationToFile(path, event(3));
     expect((await stat(path)).isFile()).toBe(true);
+  });
+});
+
+describe('JSONL 锁的崩溃恢复', () => {
+  it('陈旧的锁文件被视为崩溃残留并被接管', async () => {
+    const root = await dir();
+    const path = join(root, 'adjudications.jsonl');
+    const lockPath = `${path}.lock`;
+    await writeFile(lockPath, '999\nstale\n');
+    // 把锁做成 5 分钟前的，模拟崩溃残留。
+    const old = new Date(Date.now() - 5 * 60_000);
+    await utimes(lockPath, old, old);
+
+    // 若没有接管逻辑，这里会等满 10 秒后抛错。
+    await appendAdjudicationToFile(path, event(9), { lockTimeoutMs: 2_000, staleLockMs: 30_000 });
+
+    const content = await readFile(path, 'utf8');
+    const lines = content.split('\n').filter(Boolean);
+    expect(lines.length).toBe(1);
+    expect((JSON.parse(lines[0] ?? '') as { id?: string }).id).toBe('evt-9');
+    expect(await readdir(root)).toEqual(['adjudications.jsonl']);
+  });
+
+  it('新鲜的锁文件仍然互斥，不会被误接管', async () => {
+    const root = await dir();
+    const path = join(root, 'adjudications.jsonl');
+    await writeFile(`${path}.lock`, '123\nfresh\n');
+
+    await expect(
+      appendAdjudicationToFile(path, event(10), { lockTimeoutMs: 150, staleLockMs: 30_000 }),
+    ).rejects.toThrow('等待裁决写入锁超时');
+
+    // 未写入任何内容，锁文件保持原样留给持锁进程。
+    await expect(readFile(path, 'utf8')).rejects.toThrow();
+    expect(await readdir(root)).toEqual(['adjudications.jsonl.lock']);
   });
 });

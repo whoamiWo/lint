@@ -1,10 +1,11 @@
 import { appendAdjudicationToFile } from '@lintwiki/core/adjudication/append';
 import { readFile } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import {
   APP_VERSION,
   ERROR_HTTP_STATUS,
+  isWithinPath,
   ERROR_MESSAGES,
   LintWikiError,
   toPublicError,
@@ -231,9 +232,12 @@ async function listPages(workspace: Workspace): Promise<ApiResult> {
 async function readPage(workspace: Workspace, pageKey: string): Promise<PageView | undefined> {
   const indexed = await workspace.store.getPage(pageKey);
   const relative = indexed?.path ?? `${pageKey}.md`;
+  // pageKey 来自 URL，可用编码的 .. 拼出 wikiDir 之外的路径，必须校验。
+  const target = resolve(workspace.wikiDir, relative);
+  if (!isWithinPath(workspace.wikiDir, target)) return undefined;
   let content: string;
   try {
-    content = await readFile(join(workspace.wikiDir, relative), 'utf8');
+    content = await readFile(target, 'utf8');
   } catch {
     return undefined;
   }

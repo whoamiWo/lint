@@ -149,6 +149,22 @@ describe('本地 API', () => {
     expect(Array.isArray(page.body.blocks)).toBe(true);
   });
 
+  it('编码的 .. 不能把页面读取带出 wiki 目录', async () => {
+    // 回归：/api/pages/<key> 曾直接用 join(wikiDir, key + '.md')，
+    // URL 里的 ..%2F 解码后可以读到 wiki 同龄的 sources 目录。
+    const root = await workspace();
+    await writeFile(join(root, 'sources', 'secret.md'), '# 不该被页面接口返回\n');
+    const api = await serve(root);
+
+    const escaped = await api.get('/api/pages/..%2Fsources%2Fsecret');
+    expect(escaped.status).toBe(404);
+    expect(escaped.body.code).toBe('NOT_FOUND');
+
+    // 越过整个工作区也必须 404。
+    const outside = await api.get('/api/pages/..%2F..%2F..%2Foutside');
+    expect(outside.status).toBe(404);
+  });
+
   it('未知页面返回 404 而非空响应', async () => {
     const root = await workspace();
     const api = await serve(root);

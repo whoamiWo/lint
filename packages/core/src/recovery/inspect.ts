@@ -2,6 +2,7 @@ import { existsSync } from 'node:fs';
 import { readFile, readdir } from 'node:fs/promises';
 import { join, normalize, resolve } from 'node:path';
 import { loadJournal } from './journal.js';
+import { isWithinPath } from '../fs/path-guard.js';
 
 export type RecoveryReportStatus = 'missing-journal' | 'completed' | 'recoverable' | 'not_applied' | 'failed_unsafe';
 export type RecoveryFileState = 'before' | 'after' | 'changed' | 'missing' | 'invalid_path';
@@ -34,7 +35,7 @@ export interface InspectRecoveryOptions {
 async function defaultHash(root: string, relativePath: string): Promise<string | null> {
   const target = resolve(root, 'wiki', relativePath);
   const wikiRoot = resolve(root, 'wiki');
-  if (!target.startsWith(wikiRoot) || !existsSync(target)) return null;
+  if (!isWithinPath(wikiRoot, target) || !existsSync(target)) return null;
   const { sha256 } = await import('../markdown/scan.js');
   return sha256(await readFile(target));
 }
@@ -68,7 +69,7 @@ export async function inspectRecovery(root: string, options: InspectRecoveryOpti
   for (const file of journal.files) {
     const target = normalize(resolve(root, 'wiki', file.path));
     const wikiRoot = normalize(resolve(root, 'wiki'));
-    if (!target.startsWith(wikiRoot) || file.path.includes('..')) {
+    if (!isWithinPath(wikiRoot, target) || file.path.includes('..')) {
       files.push({ ...file, currentHash: null, state: 'invalid_path', action: 'manual-intervention' });
       blockers.push(`检测到越界路径：${file.path}`);
       continue;
