@@ -17,6 +17,7 @@ const STATUS_LABEL: Record<string, string> = {
   not_applied: '文件尚未写入，请重新预览',
   failed_unsafe: '需要人工处理',
   'missing-journal': '找不到记录',
+  'corrupt-journal': '记录文件已损坏',
 };
 
 const STYLES: Record<string, string> = {
@@ -25,6 +26,7 @@ const STYLES: Record<string, string> = {
   not_applied: 'border-amber-200 bg-amber-50 text-amber-800',
   failed_unsafe: 'border-red-200 bg-red-50 text-red-800',
   'missing-journal': 'border-slate-200 bg-slate-50 text-slate-600',
+  'corrupt-journal': 'border-red-200 bg-red-50 text-red-800',
 };
 
 export function RecoveryPanel({

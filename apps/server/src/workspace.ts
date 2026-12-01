@@ -1,7 +1,7 @@
 import { existsSync } from 'node:fs';
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, stat, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
-import { configSchema, isWithinPath, parseConfig, type LintWikiConfig } from '@lintwiki/core';
+import { configSchema, isWithinPath, LintWikiError, parseConfig, type LintWikiConfig } from '@lintwiki/core';
 import { SqliteStore } from '@lintwiki/storage';
 
 export interface Workspace {
@@ -26,6 +26,28 @@ function dirsOf(root: string, config: LintWikiConfig) {
 }
 
 /**
+ * 检查路径要么不存在、要么是目录。
+ *
+ * 把 `.lintwiki` 或 `sources`/`wiki` 误建成文件是很常见的误操作，
+ * 而原始错误是 `EEXIST: file already exists, mkdir '...'`：
+ * 双击启动的普通用户看不懂，也不知道该删哪个文件。
+ */
+async function assertDirectoryOrAbsent(target: string, label: string): Promise<void> {
+  try {
+    const info = await stat(target);
+    if (!info.isDirectory()) {
+      throw new LintWikiError('CONFIG_INVALID', {
+        detailMessage: `${label} 路径被一个同名文件占用了：${target}。请把那个文件改名或删除，再重新启动。`,
+      });
+    }
+  } catch (error) {
+    if (error instanceof LintWikiError) throw error;
+    if (typeof error === 'object' && error !== null && (error as { code?: unknown }).code === 'ENOENT') return;
+    throw error;
+  }
+}
+
+/**
  * 缺少 config 时不失败：用内存默认配置启动，标记 needsInit。
  * 除初始化相关接口外，其他 API 应拒绝执行。
  */
@@ -38,12 +60,18 @@ export async function openWorkspace(root: string): Promise<Workspace> {
     ? parseConfig(JSON.parse(await readFile(configPath, 'utf8')) as unknown)
     : configSchema.parse(MEMORY_DEFAULT);
 
+  // 先做结构自检，把“同名文件占位”这类误操作变成可读提示，而不是 EEXIST。
+  await assertDirectoryOrAbsent(join(absolute, '.lintwiki'), '配置目录 .lintwiki');
+  const dirs = dirsOf(absolute, config);
+  await assertDirectoryOrAbsent(dirs.sourcesDir, '来源目录');
+  await assertDirectoryOrAbsent(dirs.wikiDir, 'Wiki 目录');
+
   const store = new SqliteStore({ filename: join(absolute, '.lintwiki', 'index.sqlite') });
   return {
     root: absolute,
     config,
     store,
-    ...dirsOf(absolute, config),
+    ...dirs,
     needsInit: !hasConfig,
     close: () => store.close(),
   };

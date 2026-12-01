@@ -62,3 +62,26 @@ describe('恢复接口的错误体', () => {
     expect((body.hint as string).length).toBeGreaterThan(0);
   });
 });
+
+describe('恢复记录的损坏与缺失', () => {
+  it('journal 内容损坏时说明是损坏，而不是「找不到记录」', async () => {
+    // 回归：loadJournal 把解析失败与文件不存在都返回 undefined，
+    // inspectRecovery 于是报 missing-journal（「找不到 recovery journal」）。
+    // 用户看到「找不到记录」会以为被自己删了，实际是文件坏了、还能手工抢救。
+    const root = await workspace();
+    await mkdir(join(root, '.lintwiki', 'recovery'), { recursive: true });
+    await writeFile(join(root, '.lintwiki', 'recovery', 'run-broken.json'), '{ "runId": "broken", 半截');
+
+    const instance = await startServer({ port: 0, token: TOKEN, workspace: root });
+    open.push(instance.close);
+    const response = await fetch(`${instance.url}/api/recovery`, {
+      headers: { authorization: `Bearer ${TOKEN}` },
+    });
+    const body = (await response.json()) as { reports: Array<{ runId: string; status: string; blockers: string[] }> };
+    const report = body.reports.find((item) => item.runId === 'broken');
+
+    expect(report).toBeDefined();
+    expect(report?.status).toBe('corrupt-journal');
+    expect(report?.blockers.join(' ')).toContain('损坏');
+  });
+});

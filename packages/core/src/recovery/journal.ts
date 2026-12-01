@@ -127,6 +127,50 @@ export async function markRecovered(root: string, runId: string): Promise<Recove
 }
 
 /** 供 doctor 使用：列出所有 journal，失败记录优先。 */
+/** 读 journal 的三态结果：不存在 / 内容损坏 / 正常。 */
+export type JournalReadOutcome =
+  | { kind: 'ok'; journal: RecoveryJournal }
+  | { kind: 'missing' }
+  | { kind: 'corrupt'; reason: string };
+
+/**
+ * 区分「文件不存在」与「内容损坏」。
+ * loadJournal 把两者都压成 undefined，上层只能报「找不到记录」；
+ * 但损坏的 journal 是可以手工抢救的，诊断必须说清楚。
+ */
+export async function readJournal(root: string, runId: string): Promise<JournalReadOutcome> {
+  let raw: string;
+  try {
+    raw = await readFile(journalPath(root, runId), 'utf8');
+  } catch (error) {
+    if (typeof error === 'object' && error !== null && 'code' in error && error.code === 'ENOENT') {
+      return { kind: 'missing' };
+    }
+    return { kind: 'corrupt', reason: error instanceof Error ? error.message : '读取失败' };
+  }
+  try {
+    return { kind: 'ok', journal: JSON.parse(raw) as RecoveryJournal };
+  } catch (error) {
+    return { kind: 'corrupt', reason: error instanceof Error ? error.message : 'JSON 解析失败' };
+  }
+}
+
+/** 列出恢复记录目录里的 run id（只看文件名，不解析内容，损坏的也能列出来）。 */
+export async function listJournalRunIds(root: string): Promise<string[]> {
+  const { readdir } = await import('node:fs/promises');
+  let names: string[];
+  try {
+    names = await readdir(recoveryDir(root));
+  } catch (error) {
+    if (typeof error === 'object' && error !== null && 'code' in error && error.code === 'ENOENT') return [];
+    throw error;
+  }
+  return names
+    .filter((name) => name.startsWith('run-') && name.endsWith('.json'))
+    .map((name) => name.slice('run-'.length, -'.json'.length))
+    .sort();
+}
+
 export async function listJournalFiles(root: string): Promise<RecoveryJournal[]> {
   const { readdir } = await import('node:fs/promises');
   let names: string[];

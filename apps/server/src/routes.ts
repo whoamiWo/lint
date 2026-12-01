@@ -359,11 +359,12 @@ async function openTarget(workspace: Workspace, body: unknown): Promise<ApiResul
 }
 
 async function listRecovery(workspace: Workspace): Promise<ApiResult> {
-  const { listJournalFiles } = await import('@lintwiki/core/recovery/journal');
+  const { listJournalRunIds } = await import('@lintwiki/core/recovery/journal');
   const { inspectRecovery } = await import('@lintwiki/core/recovery/inspect');
-  const journals = await listJournalFiles(workspace.root);
+  // 按文件名列举：损坏的记录也要出现在列表里，否则用户看不到它、也无法处理。
+  const runIds = await listJournalRunIds(workspace.root);
   const reports = [];
-  for (const journal of journals) reports.push(await inspectRecovery(workspace.root, { runId: journal.runId }));
+  for (const runId of runIds) reports.push(await inspectRecovery(workspace.root, { runId }));
   return ok({ reports });
 }
 

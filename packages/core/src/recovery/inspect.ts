@@ -1,11 +1,17 @@
 import { existsSync } from 'node:fs';
 import { readFile, readdir } from 'node:fs/promises';
 import { join, normalize, resolve } from 'node:path';
-import { loadJournal } from './journal.js';
+import { readJournal } from './journal.js';
 import { isWithinPath } from '../fs/path-guard.js';
 import { findTempFiles } from './temp-files.js';
 
-export type RecoveryReportStatus = 'missing-journal' | 'completed' | 'recoverable' | 'not_applied' | 'failed_unsafe';
+export type RecoveryReportStatus =
+  | 'missing-journal'
+  | 'corrupt-journal'
+  | 'completed'
+  | 'recoverable'
+  | 'not_applied'
+  | 'failed_unsafe';
 export type RecoveryFileState = 'before' | 'after' | 'changed' | 'missing' | 'invalid_path';
 export type RecoveryAction = 'rebuild-index' | 'await-preview' | 'manual-intervention' | 'blocked';
 
@@ -42,8 +48,25 @@ async function defaultHash(root: string, relativePath: string): Promise<string |
 }
 
 export async function inspectRecovery(root: string, options: InspectRecoveryOptions): Promise<RecoveryReport> {
-  const journal = await loadJournal(root, options.runId);
-  if (!journal) return { runId: options.runId, status: 'missing-journal', files: [], tempFiles: [], blockers: ['找不到 recovery journal。'] };
+  const outcome = await readJournal(root, options.runId);
+  if (outcome.kind === 'missing') {
+    return { runId: options.runId, status: 'missing-journal', files: [], tempFiles: [], blockers: ['找不到这次写入的记录。'] };
+  }
+  // 记录损坏与记录不存在是两回事：前者还能手工抢救，不能笼统报「找不到」。
+  if (outcome.kind === 'corrupt') {
+    const tempFiles = await findTempFiles(root);
+    return {
+      runId: options.runId,
+      status: 'corrupt-journal',
+      files: [],
+      tempFiles,
+      blockers: [
+        `这次写入的记录文件已损坏（${outcome.reason}）。` +
+          '可以删掉 .lintwiki/recovery 下对应的记录文件，再重新预览并应用。',
+      ],
+    };
+  }
+  const journal = outcome.journal;
   if (journal.status === 'completed' || journal.status === 'recovered') {
     return { runId: journal.runId, planId: journal.planId, status: 'completed', files: [], tempFiles: [], blockers: [] };
   }

@@ -13,7 +13,7 @@
 | `LintWiki-0.3.0-windows-x64.zip.sha256` | 校验和 |
 
 ```
-SHA256  96e6d5f3472be3fdc8f1d500d87efb5018a201a72a0ca60e8fe7884a64643bb8
+SHA256  04be48798810f333809c52374bda6194d6bafa30526a93b343c789a73476c098
 ```
 
 ```powershell
@@ -55,6 +55,8 @@ Get-FileHash .\LintWiki-0.3.0-windows-x64.zip -Algorithm SHA256
 | 端口被占用 | 窗口里只有英文 `listen EADDRINUSE`，用户不知道该做什么 |
 | 进程被强杀后残留临时文件 | 恢复功能**永久失效**，只剩手工删文件一条路 |
 | 裁决锁被接管后误删 | 两个进程可能同时写裁决记录，历史顺序错乱 |
+| `.lintwiki` 被同名文件占用 | 启动只抛英文 `EEXIST`，用户不知道该删哪个文件 |
+| 恢复记录文件损坏 | 报成「找不到记录」，用户以为被自己删了，其实还能抢救 |
 
 ### 体验改进
 
@@ -65,8 +67,8 @@ Get-FileHash .\LintWiki-0.3.0-windows-x64.zip -Algorithm SHA256
 ## 验证情况
 
 ```text
-架构约束     178 模块 / 691 依赖 → 0 违规
-单元/集成    73 文件 / 428 测试 → 全绿
+架构约束     179 模块 / 696 依赖 → 0 违规
+单元/集成    74 文件 / 432 测试 → 全绿
 发布验证     verify:portable 全通过（在含中文与空格的路径下运行）
 ```
 
