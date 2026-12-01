@@ -83,6 +83,42 @@ export async function applyPlan(options: ApplyPlanOptions): Promise<ApplyPlanRes
   const sourcesDir = resolve(baseDir, config.sources);
   const wikiDir = resolve(baseDir, config.wiki);
 
+  // 运行历史：用户需要知道「上次应用是什么时候、成了没有」。
+  // 之前只有 scan 写 runs 表，apply 完全不记，导致 /api/runs 几乎永远为空。
+  const runId = randomUUID();
+  await store.startRun({
+    id: runId,
+    mode: 'apply',
+    startedAt: clock().toISOString(),
+    finishedAt: null,
+    status: 'running',
+    summary: { planId },
+  });
+  const finishRun = (status: 'success' | 'failed', summary: Record<string, unknown>) =>
+    store.finishRun(runId, status, summary).catch(() => undefined);
+
+  try {
+    return await runApplyPlan({ config, store, planId, baseDir, clock, sourcesDir, wikiDir, finishRun });
+  } catch (error) {
+    await finishRun('failed', { planId, message: messageOf(error) });
+    throw error;
+  }
+}
+
+interface RunApplyPlanInput {
+  config: LintWikiConfig;
+  store: StorePort;
+  planId: string;
+  baseDir: string;
+  clock: () => Date;
+  sourcesDir: string;
+  wikiDir: string;
+  finishRun: (status: 'success' | 'failed', summary: Record<string, unknown>) => Promise<void>;
+}
+
+async function runApplyPlan(input: RunApplyPlanInput): Promise<ApplyPlanResult> {
+  const { config, store, planId, baseDir, clock, sourcesDir, wikiDir, finishRun } = input;
+
   const persisted = await store.getPlan(planId);
   if (!persisted) throw new LintWikiError('NOT_FOUND', { details: { planId } });
   if (persisted.status === 'applied') throw new LintWikiError('PLAN_ALREADY_APPLIED', { details: { planId } });
@@ -265,6 +301,12 @@ export async function applyPlan(options: ApplyPlanOptions): Promise<ApplyPlanRes
   }
 
   if (partialFailure) {
+    await finishRun('failed', {
+      planId,
+      writtenFiles: writtenFiles.length,
+      stage: partialFailure.stage,
+      message: partialFailure.message,
+    });
     return {
       planId,
       runId: writablePages.length > 0 ? journalRunId : null,
@@ -281,6 +323,13 @@ export async function applyPlan(options: ApplyPlanOptions): Promise<ApplyPlanRes
 
   if (writablePages.length > 0) await markCompleted(baseDir, journalRunId);
   await store.updatePlanStatus(planId, 'applied');
+
+  await finishRun('success', {
+    planId,
+    writtenFiles: writtenFiles.length,
+    skippedPages: skippedPages.length,
+    issuesCreated: issues.created,
+  });
 
   return {
     planId,

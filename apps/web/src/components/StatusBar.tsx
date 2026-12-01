@@ -1,3 +1,5 @@
+import { describeLastRun, type RunView } from '../run-history';
+
 export interface StatusSummary {
   workspace?: string;
   provider?: string;
@@ -5,6 +7,8 @@ export interface StatusSummary {
   versions?: { app?: string; node?: string; schema?: number };
   counts?: { error: number; warning: number; info: number };
   totals?: { sources?: number; pages?: number; issues?: number; muted?: number; resolved?: number };
+  /** 最近几次运行；界面只展示最近一条，让用户知道上次操作的时间与结果。 */
+  recentRuns?: RunView[];
 }
 
 export function StatusBar({
@@ -18,6 +22,7 @@ export function StatusBar({
 }) {
   const counts = status.counts ?? { error: 0, warning: 0, info: 0 };
   const versions = status.versions;
+  const lastRun = describeLastRun(status.recentRuns, new Date());
 
   return (
     <header className="flex flex-wrap items-start justify-between gap-3 border-b border-slate-200 pb-4">
@@ -31,6 +36,7 @@ export function StatusBar({
             版本 {versions.app ?? '?'} · Node {versions.node ?? '?'} · 索引 v{versions.schema ?? '?'}
           </p>
         )}
+        {lastRun && <p className="mt-1 text-[11px] text-slate-500">{lastRun}</p>}
       </div>
       <div className="flex flex-wrap items-center gap-2 text-xs">
         <span className="rounded bg-red-50 px-2 py-1 text-red-700">需处理 {counts.error}</span>

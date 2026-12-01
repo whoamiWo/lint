@@ -51,7 +51,9 @@ describe('JSONL 并发追加', () => {
     const parsed = lines.map((line) => JSON.parse(line) as AdjudicationEvent);
     expect(new Set(parsed.map((item) => item.id)).size).toBe(50);
     expect(parseAdjudications(content)).toHaveLength(50);
-  });
+    // 50 条并发要抢同一个文件锁，串行化后耗时随机器负载浮动；
+    // 默认 10s 在慢机器上会偶发超时。
+  }, 30_000);
 
   it('写入后不留下锁文件', async () => {
     const root = await dir();

@@ -9,13 +9,15 @@ import { parseBlocks } from '../src/markdown/block';
 import { SqliteStore } from '@lintwiki/storage/store';
 
 const directories: string[] = [];
+// Windows 上 SQLite 的 -wal/-shm 在 close 后可能被系统短暂占用，
+// 删除临时目录偶发超过默认 10s hookTimeout。
 afterEach(async () => {
   await Promise.all(
     directories.splice(0).map((path) =>
-      rm(path, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }).catch(() => undefined),
+      rm(path, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 }).catch(() => undefined),
     ),
   );
-});
+}, 30_000);
 
 async function setup() {
   const root = await mkdtemp(join(tmpdir(), 'lintwiki-multiblock-'));
