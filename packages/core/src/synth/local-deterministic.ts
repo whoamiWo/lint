@@ -1,4 +1,5 @@
 import { parseFrontmatter } from '../markdown/frontmatter.js';
+import { stripInlineMarkdown } from '../markdown/inline.js';
 
 export interface ExtractedEntry {
   text: string;
@@ -22,15 +23,6 @@ const DEFAULT_MAX_ENTRY_LENGTH = 400;
 const H2 = /^##[ \t]+(.+?)[ \t]*$/;
 const LIST_ITEM = /^[ \t]{0,4}[-*][ \t]+(.*)$/;
 const FENCE = /^\s*(`{3,}|~{3,})/;
-
-function stripMarkdown(text: string): string {
-  return text
-    .replace(/\[\[([^\]|]+)\|([^\]]+)\]\]/g, '$2')
-    .replace(/\[\[([^\]]+)\]\]/g, '$1')
-    .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
-    .replace(/[*_`]/g, '')
-    .trim();
-}
 
 /**
  * 本地确定性合成：把"二级标题下的无序列表项"作为条目，附带原始行号。
@@ -86,7 +78,7 @@ export function extractEntries(
     const item = LIST_ITEM.exec(line);
     if (!item) continue;
 
-    const text = stripMarkdown(item[1] ?? '');
+    const text = stripInlineMarkdown(item[1] ?? '');
     if (text.length === 0 || text.length > maxEntryLength) continue;
 
     if (entries.length >= maxEntries) {

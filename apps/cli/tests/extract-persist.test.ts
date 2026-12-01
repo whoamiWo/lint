@@ -81,3 +81,27 @@ describe('extract persist 的 pageKey 归属', () => {
     await store.close();
   });
 });
+
+describe('extract persist 的证据核对', () => {
+  it('条目含强调标记时，标注的真实行号仍被采信', async () => {
+    // 回归：抽取会去掉 ** 等标记，核对却拿原文逐字比对，
+    // 于是「- 使用 **Redis** 缓存。」这类条目被当成引用不存在而丢弃，
+    // persist 后候选列表是空的。
+    const root = await mkdtemp(join(tmpdir(), 'lintwiki-extract-emphasis-'));
+    directories.push(root);
+    await mkdir(join(root, '.lintwiki'), { recursive: true });
+    await mkdir(join(root, 'sources'), { recursive: true });
+    await mkdir(join(root, 'wiki'), { recursive: true });
+    await writeFile(join(root, '.lintwiki', 'config.json'), JSON.stringify({ sources: 'sources', wiki: 'wiki', pageMapping: { strategy: 'directory' } }));
+    await writeFile(join(root, 'sources', 'cache.md'), '# 缓存\n\n## 要点\n- 使用 **Redis** 缓存。\n');
+
+    const output = capture();
+    const code = await runExtractCommand({ cwd: root, source: 'cache.md', persist: true, out: output.io.out, err: output.io.err });
+    expect(code).toBe(0);
+    expect(output.stdout()).toContain('候选结论 1 条，证据不足被丢弃 0 条');
+
+    const store = new SqliteStore({ filename: join(root, '.lintwiki', 'index.sqlite') });
+    expect((await store.listClaims('cache')).map((claim) => claim.text)).toEqual(['使用 Redis 缓存。']);
+    await store.close();
+  });
+});

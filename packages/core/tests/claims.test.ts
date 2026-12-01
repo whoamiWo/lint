@@ -134,3 +134,58 @@ describe('冲突候选检测', () => {
     expect(a).toBe(b);
   });
 });
+
+describe('证据行号必须真实可核对', () => {
+  const markdownContent = ['# 缓存', '', '## 决定', '- 使用 **Redis** 缓存。', '- 十分钟后过期。'].join('\n');
+
+  it('引用只出现在别处时，行号不符仍要丢弃', () => {
+    // 回归：quoteExists 末尾的 `|| content.includes(quote)` 让「整文件出现」也算通过，
+    // 行号区间校验形同虚设——模型把行号写错也照样入库，证据不可核对。
+    const result = normalizeClaims({
+      claims: [{
+        subject: '缓存', predicate: '过期', object: '十分钟', text: '十分钟后过期。',
+        // quote 真实存在于第 5 行，却声称是第 3 行。
+        evidence: [{ sourcePath: 'a.md', startLine: 3, endLine: 3, quote: '十分钟后过期。' }],
+      }],
+      sourcePath: 'a.md', sourceContent: markdownContent, provenance,
+    });
+    expect(result.claims).toEqual([]);
+    expect(result.dropped[0]?.reason).toBe('QUOTE_NOT_FOUND');
+  });
+
+  it('带强调标记的条目被抽取后，其真实引用不被丢弃', () => {
+    // 回归：本地抽取会去掉 ** 等标记，逐行比对原文时对不上，
+    // 真实条目在 extract --persist 时被当成 QUOTE_NOT_FOUND 丢掉。
+    const result = normalizeClaims({
+      claims: [{
+        subject: '缓存', predicate: '实现', object: 'Redis', text: '使用 Redis 缓存。',
+        evidence: [{ sourcePath: 'a.md', startLine: 4, endLine: 4, quote: '使用 Redis 缓存。' }],
+      }],
+      sourcePath: 'a.md', sourceContent: markdownContent, provenance,
+    });
+    expect(result.claims).toHaveLength(1);
+    expect(result.dropped).toEqual([]);
+  });
+
+  it('跨多行的引用按行区间核对，忽略标记差异', () => {
+    const result = normalizeClaims({
+      claims: [{
+        subject: '缓存', predicate: '实现', object: 'Redis', text: '使用 Redis 缓存，十分钟后过期。',
+        evidence: [{ sourcePath: 'a.md', startLine: 4, endLine: 5, quote: '使用 Redis 缓存。 十分钟后过期。' }],
+      }],
+      sourcePath: 'a.md', sourceContent: markdownContent, provenance,
+    });
+    expect(result.claims).toHaveLength(1);
+  });
+
+  it('行号区间内的引用仍需完整出现，截断的引用被拒绝', () => {
+    const result = normalizeClaims({
+      claims: [{
+        subject: '缓存', predicate: '实现', object: 'Redis', text: '使用 Redis 缓存。',
+        evidence: [{ sourcePath: 'a.md', startLine: 4, endLine: 4, quote: '使用 Redis 缓存。十分钟后过期。' }],
+      }],
+      sourcePath: 'a.md', sourceContent: markdownContent, provenance,
+    });
+    expect(result.dropped[0]?.reason).toBe('QUOTE_NOT_FOUND');
+  });
+});

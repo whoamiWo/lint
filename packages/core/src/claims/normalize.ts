@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { normalizeForComparison } from '../markdown/inline.js';
 import { RawClaimSchema } from './schema.js';
 import type { Claim, ClaimDrop, NormalizedClaims } from './types.js';
 import type { ExtractionProvenance, RawClaim } from '../ports/llm.js';
@@ -7,10 +8,19 @@ function validRelativePath(path: string): boolean {
   return path.length > 0 && !path.startsWith('/') && !path.startsWith('\\') && !/^[A-Za-z]:/.test(path) && !path.split(/[\\/]/).includes('..');
 }
 
+/**
+ * 引用必须落在模型标注的行号区间内，整文件出现不算数：
+ * 否则模型写错行号也能入库，证据不可核对。
+ *
+ * 两端都先去掉行内标记并折叠空白：本地抽取会去掉 ** 等装饰，
+ * 模型也常把跨行引用写成一行。比较的是「读起来的文字」，不是原始字节。
+ */
 function quoteExists(content: string, quote: string, startLine: number, endLine: number): boolean {
   const lines = content.split(/\r?\n/);
   if (startLine < 1 || endLine < startLine || endLine > lines.length) return false;
-  return lines.slice(startLine - 1, endLine).join('\n').includes(quote) || content.includes(quote);
+  const excerpt = lines.slice(startLine - 1, endLine).join('\n');
+  if (excerpt.includes(quote)) return true;
+  return normalizeForComparison(excerpt).includes(normalizeForComparison(quote));
 }
 
 export function normalizeClaims(input: {
