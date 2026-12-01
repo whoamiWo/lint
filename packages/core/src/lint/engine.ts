@@ -49,19 +49,16 @@ function lineAtOffset(text: string, offset: number): number {
 }
 
 function isEmptyOutsideGeneratedBlocks(pageText: string, spans: ReturnType<typeof parseBlocks>['blocks']): boolean {
-  const chars = pageText.split('');
+  // 按行号剔除自动区块（含标记行），而不是手工累加字符偏移：
+  // 后者对 CRLF/混合行尾会算错，导致空页判断漂移。
   const lines = pageText.split(/\r?\n/);
+  const generated = new Set<number>();
   for (const span of spans) {
-    let markerStart = 0;
-    for (let line = 1; line < span.startLine; line += 1) markerStart += (lines[line - 1]?.length ?? 0) + 1;
-    let markerEnd = markerStart;
-    for (let line = span.startLine; line <= span.endLine; line += 1) markerEnd += (lines[line - 1]?.length ?? 0) + 1;
-    for (let offset = markerStart; offset < Math.min(markerEnd, chars.length); offset += 1) chars[offset] = '\n';
+    for (let line = span.startLine; line <= span.endLine; line += 1) generated.add(line);
   }
 
-  const manualEmpty = chars
-    .join('')
-    .split(/\r?\n/)
+  const manualEmpty = lines
+    .filter((_line, index) => !generated.has(index + 1))
     .every((line) => line.trim() === '' || /^\s*#/.test(line));
   if (!manualEmpty) return false;
 
@@ -119,7 +116,11 @@ export function runLintOnPage(input: LintPageInput): LintIssueDraft[] {
           evidence: row.trim(),
         }));
       }
-      offset += row.length + (input.pageText.includes('\r\n') ? 2 : 1);
+      offset += row.length;
+      // 逐个行尾推进，不假设整页统一 LF/CRLF。
+      if (input.pageText.startsWith('\r\n', offset)) offset += 2;
+      else if (input.pageText.startsWith('\n', offset)) offset += 1;
+      else if (input.pageText.startsWith('\r', offset)) offset += 1;
     }
   }
 

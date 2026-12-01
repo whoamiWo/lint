@@ -80,3 +80,30 @@ describe('L0 Lint 引擎', () => {
     expect(issues).toEqual([]);
   });
 });
+
+describe('CRLF 行尾处理', () => {
+  it('CRLF 空页面同样能报 EMPTY_PAGE（偏移不假设 LF）', () => {
+    const lf = `# 空页\n\n${start('summary')}\n\n${end('summary')}\n\n${start('entries')}\n\n${end('entries')}\n`;
+    const crlf = lf.replace(/\n/g, '\r\n');
+    const issues = runLintOnPage({ pageKey: 'a', pageText: crlf, knownPageKeys: new Set(['a']) });
+    expect(issues.some((issue) => issue.ruleId === 'EMPTY_PAGE')).toBe(true);
+  });
+
+  it('CRLF 页面里的人工内容不会被误认成空页', () => {
+    const lf = `# 标题\n\n${start('summary')}\n来源：\`a.md\` · 1 条要点\n${end('summary')}\n\n${start('entries')}\n- x（来源：\`a.md:3\`）\n${end('entries')}\n\n## 人工笔记\n\n这里有内容。\n`;
+    const crlf = lf.replace(/\n/g, '\r\n');
+    const issues = runLintOnPage({ pageKey: 'a', pageText: crlf, knownPageKeys: new Set(['a']) });
+    expect(issues.some((issue) => issue.ruleId === 'EMPTY_PAGE')).toBe(false);
+  });
+
+  it('CRLF 页面中 SOURCE_MISSING 的行号与 LF 一致', () => {
+    const lf = page('- 没有来源的一句话');
+    const crlf = lf.replace(/\n/g, '\r\n');
+    const lfIssues = runLintOnPage({ pageKey: 'a', pageText: lf, knownPageKeys: new Set(['a']) });
+    const crlfIssues = runLintOnPage({ pageKey: 'a', pageText: crlf, knownPageKeys: new Set(['a']) });
+    const lfMissing = lfIssues.find((issue) => issue.ruleId === 'SOURCE_MISSING');
+    const crlfMissing = crlfIssues.find((issue) => issue.ruleId === 'SOURCE_MISSING');
+    expect(crlfMissing).toBeDefined();
+    expect(crlfMissing?.line).toBe(lfMissing?.line);
+  });
+});

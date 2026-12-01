@@ -136,4 +136,6 @@ corepack pnpm verify:portable
 
 - 全文搜索使用本地 SQLite FTS5；只搜索已编译的 Wiki 页面，不上传内容。
 
+- 多个来源可以映射到同一 Wiki 页面（相同的 `wiki_page` 或显式映射）。条目会按来源合并展示并逐条标注出处，不会互相覆盖。
+
 - 搜索结果会在界面中高亮当前关键词；页面详情可打开 sources 目录查看来源文件。

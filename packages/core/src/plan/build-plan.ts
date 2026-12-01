@@ -160,49 +160,99 @@ export async function buildPlan(options: BuildPlanOptions): Promise<CompilePlan>
 
   const changedPaths = new Set(changedSources.map((change) => change.path));
 
+  // 先为全部来源解析映射：多个来源可以映射到同一个页面（frontmatter/explicit）。
+  // 如果逐来源顺序生成页面，后一个会覆盖前一个，造成静默丢内容且二次预览显示「无变更」。
+  type EnrichedSource = { path: string; raw: string; mapping: ReturnType<typeof resolvePageKey> };
+  const enriched: EnrichedSource[] = [];
   for (const file of scanned) {
-    if (!changedPaths.has(file.path)) continue;
     const raw = await readFile(join(sourcesDir, file.path), 'utf8');
-    inputChars += raw.length;
+    const mapping = resolvePageKey({ relativePath: file.path, frontmatter: parseFrontmatter(raw).data, config });
+    enriched.push({ path: file.path, raw, mapping });
+  }
 
-    const frontmatter = parseFrontmatter(raw);
-    const mapping = resolvePageKey({ relativePath: file.path, frontmatter: frontmatter.data, config });
-    if ('failure' in mapping) {
-      skipped.push({ path: file.path, reason: mapping.failure === 'INVALID_PAGE_KEY' ? 'invalid_page_key' : 'unmapped' });
-      continue;
+  // 映射失败的来源：沿用原语义，只对「有变化」的记录跳过原因。
+  for (const item of enriched) {
+    if (!changedPaths.has(item.path) || !('failure' in item.mapping)) continue;
+    skipped.push({
+      path: item.path,
+      reason: item.mapping.failure === 'INVALID_PAGE_KEY' ? 'invalid_page_key' : 'unmapped',
+    });
+  }
+
+  // 按 pageKey 分组；组内任一来源有变化，就需要用「全组成员」重新生成页面内容。
+  const byPageKey = new Map<string, EnrichedSource[]>();
+  for (const item of enriched) {
+    if (!('pageKey' in item.mapping)) continue;
+    const list = byPageKey.get(item.mapping.pageKey) ?? [];
+    list.push(item);
+    byPageKey.set(item.mapping.pageKey, list);
+  }
+
+  for (const [pageKey, members] of [...byPageKey.entries()].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) {
+    members.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+    const changedMembers = members.filter((member) => changedPaths.has(member.path));
+    if (changedMembers.length === 0) continue;
+
+    inputChars += changedMembers.reduce((total, member) => total + member.raw.length, 0);
+    if (members.length > 1) {
+      warnings.push(`${pageKey} 由 ${members.length} 个来源合并生成：${members.map((member) => member.path).join('、')}。`);
     }
 
-    const extraction = extractEntries({ relativePath: file.path, raw });
-    if (extraction.truncated) warnings.push(`${file.path} 的条目超过上限，已截断。`);
+    const extractions = members.map((member) => ({
+      member,
+      extraction: extractEntries({ relativePath: member.path, raw: member.raw }),
+    }));
+    for (const { member, extraction } of extractions) {
+      if (extraction.truncated && changedPaths.has(member.path)) {
+        warnings.push(`${member.path} 的条目超过上限，已截断。`);
+      }
+    }
 
     const nextByKey: Record<string, string> = {
-      summary: renderSummary(file.path, extraction.entries.length),
-      entries: renderEntries(file.path, extraction.entries),
+      summary: extractions
+        .map(({ member, extraction }) => renderSummary(member.path, extraction.entries.length))
+        .join(''),
+      entries: extractions
+        .map(({ member, extraction }) => renderEntries(member.path, extraction.entries))
+        .join(''),
     };
-    const acceptedClaims = acceptedForSource(file.path);
-    if (acceptedClaims.length > 0) {
-      const existing = new Set(
-        extraction.entries.map((entry) => `${file.path}:${entry.line}:${entry.text}`),
-      );
+
+    // 已接受但抽取不到的候选，逐来源补在条目末尾（与单来源逻辑一致）。
+    const appended: string[] = [];
+    for (const { member, extraction } of extractions) {
+      const acceptedClaims = acceptedForSource(member.path);
+      if (acceptedClaims.length === 0) continue;
+      const existing = new Set(extraction.entries.map((entry) => `${member.path}:${entry.line}:${entry.text}`));
       const extra = acceptedClaims
         .filter((claim) => !existing.has(`${claim.sourcePath}:${claim.startLine}:${claim.text}`))
         .map((claim) => renderAcceptedClaim(claim))
         .join('');
-      if (extra.length > 0) nextByKey.entries = `${nextByKey.entries ?? ''}${extra}`;
+      if (extra.length > 0) appended.push(extra);
     }
+    if (appended.length > 0) nextByKey.entries = `${nextByKey.entries ?? ''}${appended.join('')}`;
 
-    const pagePath = `${mapping.pageKey}.md`;
+    const claims = extractions.flatMap(({ member, extraction }) =>
+      extraction.entries.map((entry) => ({
+        text: entry.text,
+        sourcePath: member.path,
+        startLine: entry.line,
+        endLine: entry.line,
+      })),
+    );
+    const sourcePaths = members.map((member) => member.path);
+    const title = extractions[0]?.extraction.title ?? '未命名页面';
+    const pagePath = `${pageKey}.md`;
     const pageText = await readIfExists(join(wikiDir, pagePath));
 
     if (pageText === undefined) {
       pages.push({
-        pageKey: mapping.pageKey,
+        pageKey,
         pagePath,
         action: 'create',
         pageHashBefore: null,
-        nextPageText: renderPageSkeleton({ title: extraction.title, summary: nextByKey.summary ?? '', entries: nextByKey.entries ?? '' }),
-        claims: extraction.entries.map((entry) => ({ text: entry.text, sourcePath: file.path, startLine: entry.line, endLine: entry.line })),
-        sourcePaths: [file.path],
+        nextPageText: renderPageSkeleton({ title, summary: nextByKey.summary ?? '', entries: nextByKey.entries ?? '' }),
+        claims,
+        sourcePaths,
         blocks: config.blockKeys.map((blockKey) => {
           const nextContent = nextByKey[blockKey] ?? '';
           return {
@@ -221,38 +271,38 @@ export async function buildPlan(options: BuildPlanOptions): Promise<CompilePlan>
     const parsed = parseBlocks(pageText);
     if (parsed.errors.length > 0) {
       pages.push({
-        pageKey: mapping.pageKey,
+        pageKey,
         pagePath,
         action: 'skipped',
         reason: 'malformed',
         pageHashBefore: sha256(pageText),
         nextPageText: null,
         claims: [],
-        sourcePaths: [file.path],
+        sourcePaths,
         blocks: [],
       });
-      skipped.push({ path: file.path, reason: 'block_malformed' });
+      for (const member of members) skipped.push({ path: member.path, reason: 'block_malformed' });
       continue;
     }
 
     const missingBlock = config.blockKeys.find((key) => !parsed.blocks.some((block) => block.key === key));
     if (missingBlock) {
       pages.push({
-        pageKey: mapping.pageKey,
+        pageKey,
         pagePath,
         action: 'skipped',
         reason: 'not_managed',
         pageHashBefore: sha256(pageText),
         nextPageText: null,
         claims: [],
-        sourcePaths: [file.path],
+        sourcePaths,
         blocks: [],
       });
-      skipped.push({ path: file.path, reason: 'not_managed' });
+      for (const member of members) skipped.push({ path: member.path, reason: 'not_managed' });
       continue;
     }
 
-    const knownBlocks = await store.listBlocks(mapping.pageKey);
+    const knownBlocks = await store.listBlocks(pageKey);
     const baselineByKey = new Map(knownBlocks.map((block) => [block.blockKey, block.contentHash]));
 
     const blocks: PlanBlock[] = config.blockKeys.map((blockKey) => {
@@ -297,17 +347,19 @@ export async function buildPlan(options: BuildPlanOptions): Promise<CompilePlan>
     }
 
     pages.push({
-      pageKey: mapping.pageKey,
+      pageKey,
       pagePath,
       action,
       ...(blockedReason ? { reason: blockedReason } : {}),
       pageHashBefore: sha256(pageText),
       nextPageText,
-      claims: extraction.entries.map((entry) => ({ text: entry.text, sourcePath: file.path, startLine: entry.line, endLine: entry.line })),
-      sourcePaths: [file.path],
+      claims,
+      sourcePaths,
       blocks,
     });
-    if (blockedReason) skipped.push({ path: file.path, reason: blockedReason });
+    if (blockedReason) {
+      for (const member of members) skipped.push({ path: member.path, reason: blockedReason });
+    }
   }
 
   const sourceHashes: Record<string, string> = {};
