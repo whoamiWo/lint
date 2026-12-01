@@ -1,4 +1,4 @@
-import { readFile } from 'node:fs/promises';
+import { readFile, stat } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { extname, join, normalize, resolve } from 'node:path';
 import { isWithinPath } from '@lintwiki/core/fs/path-guard';
@@ -18,9 +18,20 @@ const MIME: Record<string, string> = {
   '.ico': 'image/x-icon',
 };
 
+/** 只有普通文件才可提供：目录、设备等一律当作不存在。 */
+async function regularFile(path: string): Promise<boolean> {
+  try {
+    return (await stat(path)).isFile();
+  } catch {
+    return false;
+  }
+}
+
 /**
  * 静态资源只从构建目录读，且必须落在该目录内。
  * 未登录也能取到 HTML 壳，但数据接口仍需 token。
+ * 任何异常都返回 undefined（交给调用方回 404），绝不向外抛：
+ * 静态分支免 token，一次异常请求就能把长驻进程带走。
  */
 export async function serveStatic(root: string, pathname: string): Promise<{ status: number; type: string; body: Buffer | string } | undefined> {
   if (!existsSync(root)) return undefined;
@@ -31,12 +42,17 @@ export async function serveStatic(root: string, pathname: string): Promise<{ sta
   if (!isWithinPath(rootAbsolute, target)) return undefined;
 
   let path = target;
-  if (!existsSync(path)) {
+  // 目录不能直接 readFile（EISDIR），必须先判定是普通文件。
+  if (!(await regularFile(path))) {
     // SPA 回退：未知路径交给前端路由。
     path = join(rootAbsolute, 'index.html');
-    if (!existsSync(path)) return undefined;
+    if (!(await regularFile(path))) return undefined;
   }
 
-  const body = await readFile(path);
-  return { status: 200, type: MIME[extname(path)] ?? 'application/octet-stream', body };
+  try {
+    const body = await readFile(path);
+    return { status: 200, type: MIME[extname(path)] ?? 'application/octet-stream', body };
+  } catch {
+    return undefined;
+  }
 }

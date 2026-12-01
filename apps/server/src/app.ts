@@ -74,16 +74,21 @@ export function createRequestHandler(options: RequestHandlerOptions) {
     const url = new URL(request.url ?? '/', 'http://127.0.0.1');
 
     // 静态壳免 token：浏览器首次访问无法带 header；数据接口仍逐个校验。
+    // 静态分支同样必须包在错误边界内：它免 token，任何未处理异常都会带走进程。
     if (request.method === 'GET' && options.webRoot && !url.pathname.startsWith('/api/') && url.pathname !== '/health') {
-      const asset = await serveStatic(options.webRoot, url.pathname);
-      if (asset) {
-        response.writeHead(asset.status, {
-          'content-type': asset.type,
-          'cache-control': 'no-store',
-          'referrer-policy': 'no-referrer',
-        });
-        response.end(asset.body);
-        return;
+      try {
+        const asset = await serveStatic(options.webRoot, url.pathname);
+        if (asset) {
+          response.writeHead(asset.status, {
+            'content-type': asset.type,
+            'cache-control': 'no-store',
+            'referrer-policy': 'no-referrer',
+          });
+          response.end(asset.body);
+          return;
+        }
+      } catch {
+        // 落到下面的鉴权/404，不把内部错误暴露给未带口令的请求。
       }
     }
 
