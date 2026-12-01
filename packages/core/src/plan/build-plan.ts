@@ -16,7 +16,13 @@ import { diffLines } from './diff.js';
 import { classifyBlock, type BlockVerdict } from './three-way.js';
 import type { CompilePlan, PlanBlock, PlanPage } from './types.js';
 
-export const COMPILER_VERSION = '0.2.0-s2';
+/**
+ * 编译器版本，参与 plan 的 inputsHash。
+ * 生成逻辑有实质变化时必须升版：否则旧 plan 仍认为输入未变，
+ * 会把旧算法生成的页面当成当前结果。
+ * s3：多区块单遍拼接、条目保留链接结构。
+ */
+export const COMPILER_VERSION = '0.3.0-s3';
 
 const BLOCK_SUPPORT: Record<string, 'summary' | 'entries'> = { summary: 'summary', entries: 'entries' };
 

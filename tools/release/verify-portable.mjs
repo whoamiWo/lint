@@ -109,7 +109,9 @@ async function main() {
   assert(existsSync(join(sourceDir, 'lintwiki.mjs')), '缺少 dist-portable/lintwiki.mjs，请先运行打包脚本。');
   assert(existsSync(join(sourceDir, 'node.exe')), '缺少 dist-portable/node.exe。');
 
-  const work = join(tmpdir(), `lintwiki-verify-${process.pid}-${Date.now()}`);
+  // 工作目录故意使用中文与空格：Windows 用户把绿色包放在「我的 工具」这类目录很常见，
+  // 路径含空格时最容易暴露引号/拼传问题（cmd、PowerShell、Node 各自不同）。
+  const work = join(tmpdir(), `lintwiki-verify-中文 空格-${process.pid}-${Date.now()}`);
   const appDir = join(work, 'app');
   const workspace = join(work, 'wiki-work');
   const report = [];
