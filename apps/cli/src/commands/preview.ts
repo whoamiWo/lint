@@ -70,6 +70,13 @@ export function formatPlanSummary(plan: CompilePlan): string {
             `/-${changedBlocks.reduce((sum, block) => sum + block.diff.removed, 0)} 行）`),
     );
   }
+  // 提醒放在最后：它们不影响「改多少」的结论，但每条都是用户必须知道的
+  // （条目被截断 = 内容丢了一部分；来源删除但页面保留 = 页面还在但不更新了）。
+  if (plan.warnings.length > 0) {
+    lines.push('\n需要注意：');
+    for (const warning of plan.warnings) lines.push(`- ${warning}`);
+  }
+
   return `${lines.join('\n')}\n`;
 }
 

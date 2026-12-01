@@ -206,11 +206,18 @@ export async function buildPlan(options: BuildPlanOptions): Promise<CompilePlan>
 
     const extractions = members.map((member) => ({
       member,
-      extraction: extractEntries({ relativePath: member.path, raw: member.raw }),
+      extraction: extractEntries(
+        { relativePath: member.path, raw: member.raw },
+        { maxEntries: config.extraction.maxEntriesPerSource, maxEntryLength: config.extraction.maxEntryLength },
+      ),
     }));
     for (const { member, extraction } of extractions) {
       if (extraction.truncated && changedPaths.has(member.path)) {
-        warnings.push(`${member.path} 的条目超过上限，已截断。`);
+        // 说清上限与怎么调：否则用户看到「已截断」也不知道丢了多少、能不能改。
+        warnings.push(
+          `${member.path} 的条目超过上限 ${config.extraction.maxEntriesPerSource} 条，只导入了前 ${config.extraction.maxEntriesPerSource} 条。` +
+            '如需全部导入，可在 .lintwiki/config.json 里调大 extraction.maxEntriesPerSource。',
+        );
       }
     }
 

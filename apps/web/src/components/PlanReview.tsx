@@ -16,6 +16,8 @@ export interface PlanView {
   skipped: Array<{ path: string; reason: string }>;
   scope: { checkedPages: number; uncheckedPages: number };
   estimate: { estimatedTokens: number; estimatedCostUsd: number | null; requiresConfirmation: boolean };
+  /** 生成时的提醒：条目被截断、来源已删除但页面保留、多来源合并。 */
+  warnings?: string[];
 }
 
 const ACTION_LABEL: Record<string, string> = {
@@ -60,6 +62,17 @@ export function PlanReview({ plan, onApply, busy }: { plan: PlanView; onApply: (
         预计 {plan.estimate.estimatedTokens} tokens ·
         {plan.estimate.estimatedCostUsd === 0 ? ' 本地生成，不产生费用' : ` 约 $${plan.estimate.estimatedCostUsd?.toFixed(4) ?? '未知'}`}
       </p>
+
+      {plan.warnings && plan.warnings.length > 0 && (
+        <div className="mt-3 rounded bg-amber-50 p-2 text-xs text-amber-900">
+          <p className="font-medium">需要注意</p>
+          <ul className="mt-1 list-disc space-y-0.5 pl-4">
+            {plan.warnings.map((warning) => (
+              <li key={warning}>{warning}</li>
+            ))}
+          </ul>
+        </div>
+      )}
 
       <div className="mt-3 space-y-3">
         {plan.pages.length === 0 && <p className="text-sm text-slate-600">没有需要变更的内容。</p>}

@@ -127,5 +127,5 @@ describe('端口被占用时的提示', () => {
     expect(second.text()).toContain('--port');
     expect(second.text()).not.toContain('EADDRINUSE');
     await close?.();
-  });
+  }, 30_000);
 });

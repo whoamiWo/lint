@@ -70,6 +70,15 @@ export const configSchema = z
       })
       .strict()
       .default({ maxPagesPerBatch: 20, confirmAboveTokens: 50_000 }),
+    extraction: z
+      .object({
+        /** 单个来源最多导入多少条条目；超出会被截断并在预览里提醒。 */
+        maxEntriesPerSource: z.number().int().min(1).max(5000).default(50),
+        /** 单条条目的最大字符数，过长的是目录/段落而非要点。 */
+        maxEntryLength: z.number().int().min(1).max(10_000).default(400),
+      })
+      .strict()
+      .default({ maxEntriesPerSource: 50, maxEntryLength: 400 }),
   })
   .strict();
 

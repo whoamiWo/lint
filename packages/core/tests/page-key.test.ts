@@ -11,6 +11,7 @@ const base: LintWikiConfig = {
   pageMapping: { strategy: 'frontmatter', frontmatterKey: 'wiki_page', explicit: {} },
   providers: { default: 'local-deterministic' },
   batch: { maxPagesPerBatch: 20, confirmAboveTokens: 50_000 },
+  extraction: { maxEntriesPerSource: 50, maxEntryLength: 400 },
 };
 
 describe('pageKey 映射', () => {
