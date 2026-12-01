@@ -103,6 +103,7 @@ pnpm cli search <关键词> --json --root <工作区>
 corepack pnpm --filter @lintwiki/web build
 corepack pnpm build:portable
 corepack pnpm verify:portable
+corepack pnpm release:zip      # 生成 dist-release/*.zip 与 SHA256
 ```
 
 `verify:portable` 会把绿色包复制到系统临时目录，在不使用仓库 `node_modules`、系统 PATH 中 Node/pnpm 的条件下验证：版本、SQLite、Web 资源、preview/apply、中文搜索、幂等预览，以及删除索引后的重建路径。验证完成后临时目录会自动清理。
