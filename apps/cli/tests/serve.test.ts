@@ -88,3 +88,44 @@ describe('serve 命令', () => {
     expect(output.text()).toContain('请复制上面的地址访问');
   });
 });
+
+describe('端口被占用时的提示', () => {
+  it('给出中文说明与下一步，而不是把 EADDRINUSE 原文抛给用户', async () => {
+    // 回归：双击 LintWiki.cmd 时如果已有一个实例在跑（或 7420 被别的程序占用），
+    // 窗口里只会显示 `listen EADDRINUSE: address already in use 127.0.0.1:7420`，
+    // 普通用户无法判断该做什么。
+    const root = await workspace();
+
+    // 先起一个实例占住端口，再用同一端口起第二个。
+    let close: (() => Promise<void>) | undefined;
+    let port = 0;
+    await runServeCommand({
+      cwd: root,
+      port: 0,
+      out: () => undefined,
+      noOpen: true,
+      installSignalHandlers: false,
+      onReady: async (instance) => {
+        close = instance.close;
+        port = Number(new URL(instance.url).port);
+      },
+    });
+
+    const second = capture();
+    const code = await runServeCommand({
+      cwd: root,
+      port,
+      out: second.out,
+      noOpen: true,
+      installSignalHandlers: false,
+      onReady: () => undefined,
+    });
+
+    expect(code).toBe(2);
+    expect(second.text()).toContain('端口');
+    expect(second.text()).toContain(String(port));
+    expect(second.text()).toContain('--port');
+    expect(second.text()).not.toContain('EADDRINUSE');
+    await close?.();
+  });
+});

@@ -55,18 +55,46 @@ export async function runSelfCheck(options: Pick<ServeCommandOptions, 'cwd' | 'o
   }
 }
 
+/** 监听失败的可读说明：把 EADDRINUSE 转成用户能照做的事。 */
+export function describeListenFailure(error: unknown, port: number): string | undefined {
+  const code = typeof error === 'object' && error !== null ? (error as { code?: unknown }).code : undefined;
+  if (code === 'EADDRINUSE') {
+    return (
+      `端口 ${port} 已被占用，LintWiki 无法启动。\n` +
+      '多半是已经开了一个 LintWiki 窗口：先找到它并关闭（或直接用它）。\n' +
+      `如果是其他程序占用了这个端口，可以换一个端口启动：LintWiki.cmd --port ${port + 1}\n`
+    );
+  }
+  if (code === 'EACCES') {
+    return `没有权限监听端口 ${port}。请换一个大于 1024 的端口：LintWiki.cmd --port 7420\n`;
+  }
+  return undefined;
+}
+
 /** 启动本地服务；普通用户入口使用该命令。 */
 export async function runServeCommand(options: ServeCommandOptions): Promise<number> {
   if (options.selfCheck) return runSelfCheck(options);
 
   const token = randomBytes(16).toString('hex');
   const webRoot = options.webRoot ?? join(options.cwd, 'apps', 'web', 'dist');
-  const instance = await startServer({
-    port: options.port ?? 7420,
-    token,
-    workspace: options.cwd,
-    ...(existsSync(webRoot) ? { webRoot } : {}),
-  });
+  const port = options.port ?? 7420;
+  let instance;
+  try {
+    instance = await startServer({
+      port,
+      token,
+      workspace: options.cwd,
+      ...(existsSync(webRoot) ? { webRoot } : {}),
+    });
+  } catch (error) {
+    // 端口冲突是双击场景最常见的失败；原文 EADDRINUSE 对普通用户没有意义。
+    const hint = describeListenFailure(error, port);
+    if (hint) {
+      options.out(hint);
+      return 2;
+    }
+    throw error;
+  }
 
   const url = `${instance.url}/?token=${token}`;
   options.out(`LintWiki 已启动：${url}\n`);

@@ -59,6 +59,27 @@ export async function reloadWorkspace(workspace: Workspace): Promise<void> {
   workspace.needsInit = false;
 }
 
+/**
+ * 校准「是否需要初始化」。
+ *
+ * needsInit 在 openWorkspace 时就固化了。用户双击两次 LintWiki.cmd 很常见，
+ * 后启动的实例在 config.json 出现之前就已经把 needsInit 定死为 true；
+ * 不校准的话它会永远停在向导页，而在向导里提交又报「工作区已经初始化过」——
+ * 用户被困在一个自相矛盾的死循环里。
+ *
+ * 只做单向校准（true -> false）：反向（运行中配置被删除）不做自动回退，
+ * 避免用户临时挪动文件时整个界面突然拒绝服务。
+ */
+export async function refreshWorkspaceState(workspace: Workspace): Promise<void> {
+  if (!workspace.needsInit) return;
+  if (!existsSync(configPathOf(workspace.root))) return;
+  try {
+    await reloadWorkspace(workspace);
+  } catch {
+    // 另一个进程可能正在写 config.json（读到半个文件）：保持原状态，下次请求再试。
+  }
+}
+
 export interface InitOptions {
   sources: string;
   wiki: string;

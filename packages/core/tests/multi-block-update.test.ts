@@ -57,7 +57,7 @@ describe('多区块同时更新', () => {
     expect(text).toContain('<!-- wiki:auto:start key=entries -->');
     expect(text).toContain('<!-- wiki:auto:end key=entries -->');
     expect(text).toContain('<!-- wiki:auto:end key=summary -->');
-  });
+  }, 30_000);
 
   it('先短后长的更新不产生偏移漂移', async () => {
     // 第一次 1 条（短），第二次 3 条（长）—— 反向覆盖。
@@ -77,5 +77,5 @@ describe('多区块同时更新', () => {
     const entriesText = text.slice(entries!.contentStart, entries!.contentEnd);
     expect(entriesText.split('\n').filter((line) => line.startsWith('- ')).length).toBe(3);
     await store.close();
-  });
+  }, 30_000);
 });

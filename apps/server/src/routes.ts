@@ -31,7 +31,7 @@ import type { AdjudicationDecision, AdjudicationRequest } from '@lintwiki/core/a
 import type { BlockProvenanceRecord, LintIssueStatus } from '@lintwiki/core/ports/store';
 import { openFailed, resolveOpenTarget, openExternally } from './open.js';
 import type { Workspace } from './workspace.js';
-import { initializeWorkspace } from './workspace.js';
+import { initializeWorkspace, refreshWorkspaceState } from './workspace.js';
 
 export interface ApiResult {
   status: number;
@@ -90,6 +90,8 @@ export async function handleApi(
   }
 
   // 未初始化时只放行只读概览，其他写/读数据接口明确拒绝。
+  // 先校准一次：另一个实例可能刚刚完成了初始化（双击两次启动很常见）。
+  if (workspace.needsInit) await refreshWorkspaceState(workspace);
   if (workspace.needsInit && path !== '/api/status') {
     return fail('CONFIG_INVALID', { reason: '工作区尚未初始化。', needsInit: true });
   }
