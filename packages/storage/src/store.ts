@@ -251,6 +251,17 @@ export class SqliteStore implements StorePort {
       .map(asBlock);
   }
 
+  async reconcileBlocks(pageKey: string, blockKeys: readonly string[]): Promise<void> {
+    const existing = await this.listBlocks(pageKey);
+    const kept = new Set(blockKeys);
+    for (const block of existing) {
+      if (kept.has(block.blockKey)) continue;
+      this.#db.runSync('DELETE FROM blocks WHERE page_key = ? AND block_key = ?', [pageKey, block.blockKey]);
+      this.#db.runSync('DELETE FROM block_provenance WHERE page_key = ? AND block_key = ?', [pageKey, block.blockKey]);
+      this.#db.runSync('DELETE FROM claims WHERE page_key = ? AND block_key = ?', [pageKey, block.blockKey]);
+    }
+  }
+
   async upsertProvenance(record: BlockProvenanceRecord): Promise<void> {
     this.#db.runSync(
       `INSERT INTO block_provenance(page_key, block_key, provider, model, prompt_version, input_hash,

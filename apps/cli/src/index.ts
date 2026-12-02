@@ -149,7 +149,11 @@ export async function runAsync(argv: readonly string[], io: CliIO, cwd = process
   }
 
   if (command === 'conflicts') {
-    const sub = positionals[0];
+    const sub = positionals[0] ?? 'list';
+    if (!['list', 'resolve'].includes(sub) || positionals.length > 1) {
+      io.err(`未知的 conflicts 子命令或参数：${positionals.join(' ')}\n请使用 list 或 resolve。\n`);
+      return 2;
+    }
     const action = sub === 'resolve' ? 'resolve' : 'list';
     const conflictKey = values.get('--conflict');
     const winnerClaimKey = values.get('--winner');
@@ -171,7 +175,11 @@ export async function runAsync(argv: readonly string[], io: CliIO, cwd = process
   }
 
   if (command === 'claims') {
-    const sub = positionals[0];
+    const sub = positionals[0] ?? 'list';
+    if (!['list', 'accept', 'reject'].includes(sub) || positionals.length > 1) {
+      io.err(`未知的 claims 子命令或参数：${positionals.join(' ')}\n请使用 list、accept 或 reject。\n`);
+      return 2;
+    }
     const action = sub === 'accept' || sub === 'reject' ? sub : 'list';
     const key = values.get('--key');
     const note = values.get('--note');

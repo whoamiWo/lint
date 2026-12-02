@@ -137,6 +137,8 @@ export interface StorePort {
 
   upsertBlock(block: BlockSnapshot): Promise<void>;
   listBlocks(pageKey: string): Promise<BlockSnapshot[]>;
+  /** 按当前 Markdown 的区块集合收敛 blocks/provenance，清理已删除的自动区块。 */
+  reconcileBlocks?(pageKey: string, blockKeys: readonly string[]): Promise<void>;
   upsertProvenance(record: BlockProvenanceRecord): Promise<void>;
   listProvenance(pageKey: string): Promise<BlockProvenanceRecord[]>;
   /**

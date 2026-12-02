@@ -22,6 +22,10 @@ export interface DoctorOptions {
 export async function runDoctorCommand(options: DoctorOptions): Promise<number> {
   const workspace = await openWorkspace(options.cwd);
   try {
+    if (options.recover && options.markCompleted) {
+      options.out('recover 与 mark-completed 不能同时使用。\n');
+      return 2;
+    }
     const config = await loadConfigFromWorkspace(options.cwd);
 
     if ((options.recover || options.markCompleted) && !options.runId) {

@@ -79,6 +79,7 @@ export async function repairIndex(options: {
     pages += 1;
 
     const parsed = parseBlocks(raw);
+    await options.store.reconcileBlocks?.(pageKey, parsed.blocks.map((span) => span.key));
     const existingProvenance = new Map(
       (await options.store.listProvenance(pageKey)).map((record) => [record.blockKey, record]),
     );
