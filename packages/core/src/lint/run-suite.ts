@@ -58,6 +58,9 @@ export async function runLintSuite(options: RunLintSuiteOptions): Promise<LintSu
   const wikiDir = resolve(baseDir, options.config.wiki);
   const wikiFiles = await scanMarkdown(wikiDir);
   const knownPageKeys = new Set<string>(wikiFiles.map((file) => file.path.replace(/\.md$/i, '')));
+  // 页面真实路径：扫描结果可能带大小写不同的扩展名（Foo.MD），
+  // 自行回拼 `${pageKey}.md` 在大小写敏感的文件系统上会读不到文件。
+  const pathByPageKey = new Map<string, string>(wikiFiles.map((file) => [file.path.replace(/\.md$/i, ''), file.path]));
   const scopeKeys = [...knownPageKeys].sort();
   const adjudications = await readAdjudications(baseDir);
   const rejectedClaimKeys = foldClaimDecisions(adjudications).rejectedKeys;
@@ -70,7 +73,7 @@ export async function runLintSuite(options: RunLintSuiteOptions): Promise<LintSu
   let resolved = 0;
 
   for (const pageKey of scopeKeys) {
-    const pagePath = options.planPages?.find((page) => page.pageKey === pageKey)?.pagePath ?? `${pageKey}.md`;
+    const pagePath = options.planPages?.find((page) => page.pageKey === pageKey)?.pagePath ?? pathByPageKey.get(pageKey) ?? `${pageKey}.md`;
     const text = await readFile(join(wikiDir, pagePath), 'utf8');
     const baselineBlockKeys = new Set((await options.store.listBlocks(pageKey)).map((block) => block.blockKey));
     const pagePlan = options.planPages?.find((page) => page.pageKey === pageKey);
@@ -97,13 +100,20 @@ export async function runLintSuite(options: RunLintSuiteOptions): Promise<LintSu
       );
     }
 
+    // plan 侧已经把 unknown_baseline 的区块报成 BLOCK_BASELINE_MISSING；
+    // 引擎再按「不在基线里」报一条同义告警，同一区块会出现两条措辞不同的问题。
+    const planMissingBaseline = new Set(
+      (pagePlan?.blocks ?? []).filter((block) => block.action === 'unknown_baseline').map((block) => block.blockKey),
+    );
+    const engineDrafts = runLintOnPage({
+      pageKey,
+      pageText: text,
+      knownPageKeys,
+      ...(baselineBlockKeys.size > 0 ? { baselineBlockKeys } : {}),
+    }).filter((draft) => !(draft.ruleId === 'BLOCK_BASELINE_MISSING' && draft.blockKey !== null && planMissingBaseline.has(draft.blockKey)));
+
     const drafts = [
-      ...runLintOnPage({
-        pageKey,
-        pageText: text,
-        knownPageKeys,
-        ...(baselineBlockKeys.size > 0 ? { baselineBlockKeys } : {}),
-      }),
+      ...engineDrafts,
       ...planConflictDrafts(pagePlan, text),
       ...lifecycleDrafts,
       ...claimConflictDrafts(conflicts, pageKey),
@@ -122,6 +132,14 @@ export async function runLintSuite(options: RunLintSuiteOptions): Promise<LintSu
       drafts.map((draft) => draft.fingerprint),
       seenAt,
     );
+  }
+
+  // 套件级收敛：页面已从 Wiki 删除（或从未纳入本次范围）时，
+  // 它的 open 问题没有任何逐页路径会去关闭，必须在这里兜底。
+  const openPageKeys = new Set((await options.store.listIssues({ status: 'open' })).map((issue) => issue.pageKey));
+  for (const pageKey of openPageKeys) {
+    if (knownPageKeys.has(pageKey)) continue;
+    resolved += await options.store.resolveMissingIssues(pageKey, [], seenAt);
   }
 
   return { created, reopened, resolved, checkedPages: scopeKeys.length };

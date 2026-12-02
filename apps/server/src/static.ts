@@ -44,7 +44,10 @@ export async function serveStatic(root: string, pathname: string): Promise<{ sta
   let path = target;
   // 目录不能直接 readFile（EISDIR），必须先判定是普通文件。
   if (!(await regularFile(path))) {
-    // SPA 回退：未知路径交给前端路由。
+    // SPA 回退仅限「无扩展名」的路径（前端路由）。带扩展名的请求（如
+    // /assets/missing.js）缺失时必须 404：用 HTML 壳冒充脚本会让浏览器白屏，
+    // 且因 200 状态码极难排查。
+    if (extname(target).length > 0) return undefined;
     path = join(rootAbsolute, 'index.html');
     if (!(await regularFile(path))) return undefined;
   }

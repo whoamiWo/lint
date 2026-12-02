@@ -6,13 +6,18 @@ interface Call {
   init: RequestInit;
 }
 
-function mockFetch(response: { status?: number; body?: unknown; jsonThrows?: boolean }) {
+function mockFetch(response: { status?: number; body?: unknown; jsonThrows?: boolean; rawText?: string }) {
   const calls: Call[] = [];
   const fetchMock = vi.fn(async (url: string, init: RequestInit = {}) => {
     calls.push({ url, init });
+    const text = response.rawText ?? JSON.stringify(response.body ?? {});
     return {
       ok: (response.status ?? 200) < 400,
       status: response.status ?? 200,
+      text: async () => {
+        if (response.jsonThrows) throw new SyntaxError('Unexpected token <');
+        return text;
+      },
       json: async () => {
         if (response.jsonThrows) throw new SyntaxError('Unexpected token <');
         return response.body ?? {};
@@ -106,6 +111,25 @@ describe('Web API 客户端', () => {
     const api = createApi({ token: 't' });
     await api.apply('p1');
     expect(JSON.parse(String(calls[0]?.init.body))).toEqual({ confirm: true });
+  });
+});
+
+describe('非 JSON 响应', () => {
+  it('200 但内容不是 JSON（如代理返回 HTML 错误页）时给出明确错误，而非「操作失败」', async () => {
+    mockFetch({ status: 200, rawText: '<html><body>Bad Gateway</body></html>' });
+    const api = createApi({ token: 't' });
+    const error = (await api.status().catch((cause: unknown) => cause)) as ApiError;
+    expect(error).toBeInstanceOf(ApiError);
+    expect(error.code).toBe('BAD_RESPONSE');
+    expect(error.message).toContain('无法解析');
+  });
+
+  it('非 2xx 且响应体不是 JSON 时保留 HTTP 状态码', async () => {
+    mockFetch({ status: 502, rawText: '<html>Bad Gateway</html>' });
+    const api = createApi({ token: 't' });
+    const error = (await api.status().catch((cause: unknown) => cause)) as ApiError;
+    expect(error.status).toBe(502);
+    expect(error.code).toBe('BAD_RESPONSE');
   });
 });
 

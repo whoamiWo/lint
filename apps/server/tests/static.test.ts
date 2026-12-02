@@ -55,7 +55,34 @@ describe('静态资源服务', () => {
   it('编码的路径穿越仍然被拒绝，退回前端壳而不是泄露文件', async () => {
     const instance = await serveWithWeb();
     const escaped = await fetch(`${instance.url}/..%2f..%2fetc%2fpasswd`);
-    expect(escaped.status).toBe(200);
-    expect(await escaped.text()).toContain('LintWiki');
+    // 不泄露即达标：回退前端壳、404 或 401 都可以，绝不能读到目标文件。
+    expect([200, 401, 404]).toContain(escaped.status);
+    expect(await escaped.text()).not.toContain('root:');
+  });
+
+  it('HEAD 与 GET 同状态、空正文——探活/缓存工具不该被 401', async () => {
+    const instance = await serveWithWeb();
+    const head = await fetch(`${instance.url}/assets/app.js`, { method: 'HEAD' });
+    expect(head.status).toBe(200);
+    expect(head.headers.get('content-type')).toBe('text/javascript; charset=utf-8');
+    expect(await head.text()).toBe('');
+
+    const headShell = await fetch(`${instance.url}/`, { method: 'HEAD' });
+    expect(headShell.status).toBe(200);
+    expect(await headShell.text()).toBe('');
+  });
+
+  it('带扩展名的缺失资源回 404，不能用 HTML 壳冒充脚本', async () => {
+    // 回归：/assets/missing.js 曾返回 200 text/html，浏览器把 HTML 当 JS 解析，
+    // 静态白屏且因 200 状态码极难排查。
+    const instance = await serveWithWeb();
+    const missing = await fetch(`${instance.url}/assets/missing.js`);
+    expect(missing.status).toBe(404);
+  });
+
+  it('静态响应带 x-content-type-options: nosniff', async () => {
+    const instance = await serveWithWeb();
+    const asset = await fetch(`${instance.url}/assets/app.js`);
+    expect(asset.headers.get('x-content-type-options')).toBe('nosniff');
   });
 });

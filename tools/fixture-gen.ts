@@ -23,8 +23,12 @@ function pick<T>(random: () => number, items: readonly T[]): T {
   return item;
 }
 
-export function renderFixture(index: number, random: () => number): string {
-  const topic = pick(random, TOPICS);
+export function renderFixture(
+  index: number,
+  random: () => number,
+  options?: { topic?: string; linkTarget?: string },
+): string {
+  const topic = options?.topic ?? pick(random, TOPICS);
   const subject = pick(random, SUBJECTS);
   const title = `${subject}${topic === 'decision' ? '决策' : topic === 'incident' ? '复盘' : '说明'} ${index}`;
   const pageKey = `${topic}/note-${index}`;
@@ -47,7 +51,9 @@ export function renderFixture(index: number, random: () => number): string {
     '',
     '## 关联',
     '',
-    `参见 [[${topic}/note-${(index + 1) % 40}]]。`,
+    // 关联链接必须指向目标页实际的 pageKey（topic 由目标文件的 index 决定），
+    // 否则生成的 fixture 自带一堆 LINK_BROKEN，干扰 lint 基准。
+    `参见 [[${options?.linkTarget ?? `${topic}/note-${(index + 1) % 40}`}]]。`,
     '',
   ].join('\n');
 }
@@ -63,10 +69,22 @@ export async function generateFixtures(options: FixtureOptions): Promise<string[
   await mkdir(options.outDir, { recursive: true });
   const paths: string[] = [];
 
+  // topic 按 index 确定性轮转：链接目标页的 topic 可由此反推，链接永远可解析。
+  const topicAt = (i: number): string => {
+    const topic = TOPICS[i % TOPICS.length];
+    if (topic === undefined) throw new Error('主题列表为空。');
+    return topic;
+  };
+
   for (let index = 0; index < options.count; index += 1) {
     const relative = `note-${index}.md`;
     const absolute = join(options.outDir, relative);
-    await writeFile(absolute, renderFixture(index, random), 'utf8');
+    const next = index === options.count - 1 ? 0 : index + 1;
+    const content = renderFixture(index, random, {
+      topic: topicAt(index),
+      linkTarget: `${topicAt(next)}/note-${next}`,
+    });
+    await writeFile(absolute, content, 'utf8');
     paths.push(absolute);
   }
 

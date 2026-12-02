@@ -75,7 +75,8 @@ export function createRequestHandler(options: RequestHandlerOptions) {
 
     // 静态壳免 token：浏览器首次访问无法带 header；数据接口仍逐个校验。
     // 静态分支同样必须包在错误边界内：它免 token，任何未处理异常都会带走进程。
-    if (request.method === 'GET' && options.webRoot && !url.pathname.startsWith('/api/') && url.pathname !== '/health') {
+    // HEAD 与 GET 同走静态分支（空正文）：探活/缓存工具不该被 401。
+    if ((request.method === 'GET' || request.method === 'HEAD') && options.webRoot && !url.pathname.startsWith('/api/') && url.pathname !== '/health') {
       try {
         const asset = await serveStatic(options.webRoot, url.pathname);
         if (asset) {
@@ -83,8 +84,15 @@ export function createRequestHandler(options: RequestHandlerOptions) {
             'content-type': asset.type,
             'cache-control': 'no-store',
             'referrer-policy': 'no-referrer',
+            'x-content-type-options': 'nosniff',
           });
-          response.end(asset.body);
+          response.end(request.method === 'HEAD' ? undefined : asset.body);
+          return;
+        }
+        // 带扩展名的缺失资源直接 404（见 static.ts：不回退 HTML 壳）；
+        // 无扩展名的未知路径交给后面统一回 404。
+        if (asset === undefined && /\.[a-z0-9]+$/i.test(url.pathname)) {
+          json(response, 404, { code: 'NOT_FOUND', message: '请求的内容不存在。', hint: '请返回首页重新选择。' });
           return;
         }
       } catch {

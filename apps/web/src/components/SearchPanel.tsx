@@ -1,5 +1,6 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import type { SearchHit } from '../api';
+import { describeFailure } from '../error-phase';
 import { HighlightText } from './HighlightText';
 
 /** 搜索词拆成多个 needle：server 摘要围绕首个词截取，组合字符串在摘要里往往并不存在。 */
@@ -19,16 +20,36 @@ export function SearchPanel({
   const [query, setQuery] = useState('');
   const [hits, setHits] = useState<SearchHit[]>([]);
   const [searched, setSearched] = useState(false);
+  /** 产生当前 hits 的那个查询词：输入框继续编辑时高亮不能跟着变，否则与摘要里的词错位。 */
+  const [searchedQuery, setSearchedQuery] = useState('');
+  const [failure, setFailure] = useState<string | null>(null);
+  // 只认最后一次请求的结果：慢的旧请求返回时不能覆盖新结果。
+  const requestId = useRef(0);
 
   async function submit() {
     const value = query.trim();
+    const id = requestId.current + 1;
+    requestId.current = id;
     if (!value) {
       setHits([]);
       setSearched(false);
+      setFailure(null);
       return;
     }
-    setHits(await onSearch(value));
-    setSearched(true);
+    try {
+      const result = await onSearch(value);
+      if (id !== requestId.current) return;
+      setHits(result);
+      setSearched(true);
+      setSearchedQuery(value);
+      setFailure(null);
+    } catch (error) {
+      if (id !== requestId.current) return;
+      setHits([]);
+      setSearched(true);
+      setSearchedQuery(value);
+      setFailure(describeFailure(error).message);
+    }
   }
 
   return (
@@ -54,6 +75,8 @@ export function SearchPanel({
         </button>
       </div>
 
+      {failure && <p className="mt-2 text-xs text-red-700">{failure}</p>}
+
       {searched && (
         <div className="mt-3">
           {hits.length === 0 ? (
@@ -70,7 +93,7 @@ export function SearchPanel({
                     {hit.pageKey} · {hit.path}
                   </button>
                   <p className="mt-1 line-clamp-2 text-[11px] text-slate-600">
-                    <HighlightText text={hit.snippet} needles={queryNeedles(query)} />
+                    <HighlightText text={hit.snippet} needles={queryNeedles(searchedQuery)} />
                   </p>
                 </li>
               ))}

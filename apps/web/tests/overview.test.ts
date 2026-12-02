@@ -65,6 +65,24 @@ describe('首页数据加载', () => {
     expect(bundle.claims).toEqual([]);
   });
 
+  it('单个区块接口失败只让该区块空缺并列出原因，不抹掉整个首页', async () => {
+    // 回归：Promise.all 全有或全无，claims 接口一次失败就把 status 也丢掉，
+    // 用户看到的是整个界面报错，而不是「只有这一块暂时不可用」。
+    const { api } = stubApi({
+      claims: async () => {
+        throw new ApiError(500, 'DB_ERROR', '索引已损坏，需要重建。');
+      },
+    });
+    const bundle = await loadOverview(api);
+    expect(bundle.needsInit).toBe(false);
+    expect(bundle.status).toMatchObject({ needsInit: false });
+    expect(bundle.issues).toEqual([{ id: 'i1' }]);
+    expect(bundle.conflicts).toEqual([{ conflictKey: 'k1' }]);
+    expect(bundle.recovery).toEqual([{ runId: 'r1' }]);
+    expect(bundle.claims).toEqual([]);
+    expect(bundle.sectionErrors).toEqual(['候选结论']);
+  });
+
   it('已初始化时汇总全部数据', async () => {
     const { api, calls } = stubApi({});
     const bundle = await loadOverview(api);
@@ -74,5 +92,6 @@ describe('首页数据加载', () => {
     expect(bundle.conflicts).toEqual([{ conflictKey: 'k1' }]);
     expect(bundle.recovery).toEqual([{ runId: 'r1' }]);
     expect(calls).toEqual(['status', 'issues', 'recovery', 'claims', 'conflicts']);
+    expect(bundle.sectionErrors).toEqual([]);
   });
 });

@@ -11,6 +11,7 @@ import { PageDetail, type PageView } from './components/PageDetail';
 import { PlanReview, type PlanView } from './components/PlanReview';
 import { StatusBar, type StatusSummary } from './components/StatusBar';
 import { loadOverview } from './overview';
+import { applyOutcomeNotice } from './plan-view';
 import { describeFailure } from './error-phase';
 
 type Phase =
@@ -31,6 +32,7 @@ export function App() {
   const [selectedIssue, setSelectedIssue] = useState<IssueView | null>(null);
   const [page, setPage] = useState<PageView | null>(null);
   const [phase, setPhase] = useState<Phase>({ kind: 'idle' });
+  const [notice, setNotice] = useState<string | null>(null);
 
   const api = useMemo(() => createApi({ token }), [token]);
 
@@ -40,6 +42,13 @@ export function App() {
       window.history.replaceState({}, document.title, window.location.pathname + window.location.hash);
     }
   }, [initialToken]);
+
+  // 口令失效（服务重启过一次性的口令）时回到输入页：否则界面只是一直报错，
+  // 用户既不知道该重新输入口令，也没有输入框。
+  const handleFailure = useCallback((error: unknown) => {
+    if (error instanceof ApiError && error.status === 401) setConnected(false);
+    setPhase({ kind: 'error', ...describeFailure(error) });
+  }, []);
 
   const refresh = useCallback(async () => {
     // 初始化向导阶段只拉 status：其余接口处于未初始化拒绝态，
@@ -57,14 +66,18 @@ export function App() {
     setClaims(bundle.claims as ClaimView[]);
     setConflicts(bundle.conflicts as ConflictView[]);
     setRecovery(bundle.recovery as unknown as RecoveryReportView[]);
+    // 单个区块拉取失败时只提示那一块，其他区块照常展示。
+    setNotice(
+      bundle.sectionErrors.length > 0
+        ? `以下内容暂时无法加载：${bundle.sectionErrors.join('、')}。请稍后刷新，或运行 doctor 检查索引。`
+        : null,
+    );
   }, [api]);
 
   useEffect(() => {
     if (!connected) return;
-    void refresh().catch((error: unknown) => {
-      setPhase({ kind: 'error', ...describeFailure(error) });
-    });
-  }, [connected, refresh]);
+    void refresh().catch(handleFailure);
+  }, [connected, refresh, handleFailure]);
 
   async function guard(what: string, work: () => Promise<void>) {
     setPhase({ kind: 'busy', what });
@@ -72,8 +85,22 @@ export function App() {
       await work();
       setPhase({ kind: 'idle' });
     } catch (error) {
-      setPhase({ kind: 'error', ...describeFailure(error) });
+      handleFailure(error);
     }
+  }
+
+  /** 打开页面（搜索结果、问题列表）时清掉另一侧详情：两者共用右栏，残留会把新内容挡住。 */
+  async function openPage(pageKey: string) {
+    setSelectedIssue(null);
+    setPage((await api.page(pageKey)) as unknown as PageView);
+  }
+
+  /** 应用当前计划；apply 的 200 不等于全部完成，返回值必须被解读成提示。 */
+  async function applyPlan(planId: string) {
+    const result = (await api.apply(planId)) as Parameters<typeof applyOutcomeNotice>[0];
+    setPlan(null);
+    setNotice(applyOutcomeNotice(result));
+    await refresh();
   }
 
   async function initialize(payload: SetupPayload) {
@@ -120,7 +147,7 @@ export function App() {
       <SearchPanel
         busy={phase.kind === 'busy'}
         onSearch={async (query) => (await api.search(query)).hits}
-        onOpen={(pageKey) => void guard('打开页面', async () => setPage((await api.page(pageKey)) as unknown as PageView))}
+        onOpen={(pageKey) => void guard('打开页面', () => openPage(pageKey))}
       />
 
       <StatusBar
@@ -128,6 +155,12 @@ export function App() {
         onRefresh={() => void guard('刷新', refresh)}
         onOpenWiki={() => void guard('打开 Wiki', async () => { await api.open({ target: 'wiki' }); })}
       />
+
+      {notice && (
+        <div className="rounded border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
+          {notice}
+        </div>
+      )}
 
       {phase.kind === 'error' && (
         <div className="rounded border border-red-200 bg-red-50 p-3 text-sm text-red-800">
@@ -157,14 +190,7 @@ export function App() {
           type="button"
           className="rounded border border-slate-300 px-3 py-1.5"
           disabled={phase.kind === 'busy' || !plan}
-          onClick={() =>
-            plan &&
-            void guard('应用变更', async () => {
-              await api.apply(plan.id);
-              setPlan(null);
-              await refresh();
-            })
-          }
+          onClick={() => plan && void guard('应用变更', () => applyPlan(plan.id))}
         >
           应用变更
         </button>
@@ -186,13 +212,7 @@ export function App() {
         <PlanReview
           plan={plan}
           busy={phase.kind === 'busy'}
-          onApply={() =>
-            void guard('应用变更', async () => {
-              await api.apply(plan.id);
-              setPlan(null);
-              await refresh();
-            })
-          }
+          onApply={() => void guard('应用变更', () => applyPlan(plan.id))}
         />
       )}
 
@@ -221,11 +241,8 @@ export function App() {
         <IssueList
           issues={issues}
           onSelect={(issue) => {
+            setPage(null);
             setSelectedIssue(issue);
-            void guard('打开页面', async () => {
-              const body = await api.page(issue.pageKey);
-              setPage(body as unknown as PageView);
-            });
           }}
         />
 

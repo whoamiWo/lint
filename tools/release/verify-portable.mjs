@@ -92,6 +92,12 @@ async function checkServedBundle(appDir, workspace) {
     const unauthorized = await fetch(`${url.split('/?')[0]}/api/status`);
     assert(unauthorized.status === 401, `无口令访问 /api/status 返回 ${unauthorized.status}，预期 401`);
 
+    // 单文件 SPA：GET / 必须返回挂载点，否则部署到 web/ 为空/损坏时白屏却验证通过（假绿）。
+    const shell = await fetch(url);
+    assert(shell.status === 200, `GET / 返回 ${shell.status}，预期 200`);
+    assert((shell.headers.get('content-type') ?? '').includes('text/html'), 'GET / 不是 HTML');
+    assert((await shell.text()).includes('id="root"'), 'GET / 缺少 React 挂载点（id="root"）');
+
     const traversal = await fetch(`${url.split('/?')[0]}/api/pages/..%2Fsources%2Fsecret`, {
       headers: { authorization: `Bearer ${token}` },
     });
@@ -101,6 +107,52 @@ async function checkServedBundle(appDir, workspace) {
 
     return ['编码 .. 穿越被拒', '通过'];
   } finally {
+    child.kill();
+  }
+}
+
+/**
+ * 真实双击入口：LintWiki.cmd 自动建有 LintWiki-Workspace 目录并在包内启动服务。
+ * 只跑 lintwiki.mjs 无法发现 cmd 里的引号/工作目录问题（那才是用户真正点的那一下）。
+ */
+async function checkRealEntry(appDir) {
+  const cmdPath = join(appDir, 'LintWiki.cmd');
+  assert(existsSync(cmdPath), '缺少 LintWiki.cmd 入口。');
+  if (process.platform !== 'win32') return ['LintWiki.cmd 双击入口', '跳过（非 Windows）'];
+
+  const child = spawn('cmd.exe', ['/d', '/c', cmdPath, '--no-open', '--port', String(7400 + Math.floor(Math.random() * 200))], { cwd: appDir, env: cleanEnv(), stdio: ['ignore', 'pipe', 'pipe'] });
+  let buffer = '';
+  let stderr = '';
+  child.stderr.on('data', (chunk) => {
+    stderr += String(chunk);
+  });
+
+  try {
+    const url = await new Promise((resolveReady, rejectReady) => {
+      const timer = setTimeout(() => rejectReady(new Error(`LintWiki.cmd 启动超时：\n${buffer}\n${stderr}`)), 30000);
+      child.stdout.on('data', (chunk) => {
+        buffer += String(chunk);
+        const match = /(http:\/\/127\.0\.0\.1:\d+\/\?token=[0-9a-f]+)/.exec(buffer);
+        if (match) {
+          clearTimeout(timer);
+          resolveReady(match[1]);
+        }
+      });
+      child.once('exit', (code) => {
+        clearTimeout(timer);
+        rejectReady(new Error(`LintWiki.cmd 提前退出（${code}）：\n${buffer}\n${stderr}`));
+      });
+    });
+
+    const shell = await fetch(url);
+    assert(shell.status === 200, `LintWiki.cmd 启动后 GET / 返回 ${shell.status}`);
+    assert((await shell.text()).includes('id="root"'), 'LintWiki.cmd 启动后 GET / 缺少挂载点');
+    assert(existsSync(join(appDir, 'LintWiki-Workspace')), 'LintWiki.cmd 未创建 LintWiki-Workspace 工作区');
+    return ['LintWiki.cmd 双击入口', '已启动并返回界面'];
+  } finally {
+    if (process.platform === 'win32' && child.pid !== undefined) {
+      spawnSync('taskkill', ['/pid', String(child.pid), '/T', '/F'], { stdio: 'ignore' });
+    }
     child.kill();
   }
 }
@@ -130,6 +182,7 @@ async function main() {
       assert(!bundle.includes(needle), `bundle 泄漏仓库绝对路径：${needle}`);
     }
     report.push(['bundle 无仓库路径', '通过']);
+    report.push(await checkRealEntry(appDir));
 
     const version = expectOk(run(appDir, ['--version']), '--version').trim();
     report.push(['--version（无系统 Node）', version]);
@@ -166,6 +219,8 @@ async function main() {
     report.push(['issues', `${issues.length} 条`]);
 
     const again = JSON.parse(expectOk(run(appDir, ['preview', '--json', '--root', workspace]), '二次 preview'));
+    // `[].every()` 恒为真：不能仅凭第二次空计划就算「幂等」。上面已断言第一次 preview
+    // 产出 1 个页面，这里允许第二次为空（全幂等），或全部 noop。
     const blockActions = again.pages.flatMap((page) => page.blocks.map((block) => block.action));
     assert(blockActions.every((action) => action === 'noop'), `二次 preview 非幂等：${blockActions.join(', ')}`);
     report.push(['二次 preview 幂等', '通过']);

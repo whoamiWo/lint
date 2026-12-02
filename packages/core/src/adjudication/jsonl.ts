@@ -61,16 +61,38 @@ export function evidenceSnapshotHash(parts: readonly string[]): string {
   return createHash('sha256').update(parts.join('\u0000')).digest('hex');
 }
 
-/** reject/mute/accept/merge 在证据未变化时抑制同一问题的重新出现。 */
-export function isIssueSuppressed(issue: Pick<LintIssueDraft, 'fingerprint' | 'ruleId' | 'pageKey' | 'blockKey' | 'line' | 'evidence'>, events: readonly AdjudicationEvent[]): boolean {
-  const folded = foldAdjudications(events).get(`issue:${issue.fingerprint}`);
-  if (!folded || folded.decision === 'defer') return false;
-  if (folded.evidenceChanged(evidenceSnapshotHash([
+/**
+ * reject/mute/accept/merge 在证据未变化时抑制同一问题的重新出现。
+ * 快照哈希与指纹一样不含行号：页面上方插入一行不该推翻人工裁决。
+ * 升级过渡：旧事件按旧指纹（含行号）记录，这里按旧公式再查一次。
+ */
+export function isIssueSuppressed(issue: Pick<LintIssueDraft, 'fingerprint' | 'ruleId' | 'pageKey' | 'blockKey' | 'line' | 'evidence'> & { legacyFingerprint?: string }, events: readonly AdjudicationEvent[]): boolean {
+  const folded = foldAdjudications(events);
+  const match = folded.get(`issue:${issue.fingerprint}`);
+  const snapshot = evidenceSnapshotHash([
     issue.ruleId,
     issue.pageKey,
     issue.blockKey ?? '',
-    String(issue.line),
     issue.evidence,
-  ]))) return false;
-  return folded.decision === 'mute' || folded.decision === 'reject' || folded.decision === 'accept' || folded.decision === 'merge';
+  ]);
+  if (match) {
+    if (match.decision === 'defer') return false;
+    if (match.evidenceChanged(snapshot)) return false;
+    return match.decision === 'mute' || match.decision === 'reject' || match.decision === 'accept' || match.decision === 'merge';
+  }
+  if (issue.legacyFingerprint !== undefined) {
+    const legacy = folded.get(`issue:${issue.legacyFingerprint}`);
+    if (!legacy) return false;
+    if (legacy.decision === 'defer') return false;
+    const legacySnapshot = evidenceSnapshotHash([
+      issue.ruleId,
+      issue.pageKey,
+      issue.blockKey ?? '',
+      String(issue.line),
+      issue.evidence,
+    ]);
+    if (legacy.evidenceChanged(legacySnapshot)) return false;
+    return legacy.decision === 'mute' || legacy.decision === 'reject' || legacy.decision === 'accept' || legacy.decision === 'merge';
+  }
+  return false;
 }

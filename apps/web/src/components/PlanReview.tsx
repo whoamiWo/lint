@@ -11,6 +11,8 @@ export interface PlanPageView {
   blocks: PlanBlockView[];
 }
 
+import { blockActionLabel, pageActionLabel, pageReasonLabel, skippedReasonLabel } from '../plan-view';
+
 export interface PlanView {
   pages: PlanPageView[];
   skipped: Array<{ path: string; reason: string }>;
@@ -19,25 +21,6 @@ export interface PlanView {
   /** 生成时的提醒：条目被截断、来源已删除但页面保留、多来源合并。 */
   warnings?: string[];
 }
-
-const ACTION_LABEL: Record<string, string> = {
-  create: '新建',
-  update: '更新',
-  noop: '无变化',
-  conflict: '有冲突',
-  skipped: '已跳过',
-  source_removed: '来源已删除',
-};
-
-const BLOCK_ACTION_LABEL: Record<string, string> = {
-  create: '新建区块',
-  write: '更新区块',
-  noop: '无变化',
-  conflict: '手动改过，不覆盖',
-  unknown_baseline: '缺少基线',
-  missing: '区块缺失',
-  malformed: '标记损坏',
-};
 
 export function PlanReview({ plan, onApply, busy }: { plan: PlanView; onApply: () => void; busy: boolean }) {
   const actionable = plan.pages.filter((page) => page.action === 'create' || page.action === 'update');
@@ -58,10 +41,17 @@ export function PlanReview({ plan, onApply, busy }: { plan: PlanView; onApply: (
       </div>
 
       <p className="mt-2 text-xs text-slate-500">
-        已检查 {plan.scope.checkedPages} 个页面，未检查 {plan.scope.uncheckedPages} 个 ·
+        已检查 {plan.scope.checkedPages} 个页面，未检查 {plan.scope.uncheckedPages} 个
+        {plan.skipped.length > 0 ? ` · 跳过 ${plan.skipped.length} 个来源` : ''} ·
         预计 {plan.estimate.estimatedTokens} tokens ·
         {plan.estimate.estimatedCostUsd === 0 ? ' 本地生成，不产生费用' : ` 约 $${plan.estimate.estimatedCostUsd?.toFixed(4) ?? '未知'}`}
       </p>
+
+      {plan.estimate.requiresConfirmation && (
+        <p className="mt-2 rounded bg-amber-50 p-2 text-xs text-amber-800">
+          预计消耗超过阈值，点击「应用变更」即确认继续。
+        </p>
+      )}
 
       {plan.warnings && plan.warnings.length > 0 && (
         <div className="mt-3 rounded bg-amber-50 p-2 text-xs text-amber-900">
@@ -75,18 +65,31 @@ export function PlanReview({ plan, onApply, busy }: { plan: PlanView; onApply: (
       )}
 
       <div className="mt-3 space-y-3">
-        {plan.pages.length === 0 && <p className="text-sm text-slate-600">没有需要变更的内容。</p>}
+        {plan.pages.length === 0 && plan.skipped.length === 0 && <p className="text-sm text-slate-600">没有需要变更的内容。</p>}
+        {plan.skipped.length > 0 && (
+          <div className="rounded border border-slate-200 p-3">
+            <p className="text-xs font-medium text-slate-700">以下 {plan.skipped.length} 个来源本次不会写入 Wiki：</p>
+            <ul className="mt-1 space-y-1">
+              {plan.skipped.map((item) => (
+                <li key={item.path} className="flex items-baseline justify-between gap-2 text-xs text-slate-600">
+                  <span className="break-all font-mono">{item.path}</span>
+                  <span className="shrink-0 text-amber-700">{skippedReasonLabel(item.reason)}</span>
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
         {plan.pages.map((page) => (
           <article key={page.pageKey} className="rounded border border-slate-200 p-3">
             <div className="flex items-center justify-between text-xs">
               <span className="font-medium">{page.pageKey}</span>
-              <span className="text-slate-500">{ACTION_LABEL[page.action] ?? page.action}</span>
+              <span className="text-slate-500">{pageActionLabel(page.action)}</span>
             </div>
-            {page.reason && <p className="mt-1 text-xs text-amber-700">{page.reason}</p>}
+            {page.reason && <p className="mt-1 text-xs text-amber-700">{pageReasonLabel(page.reason)}</p>}
             {page.blocks.filter((block) => block.action !== 'noop').map((block) => (
               <div key={block.blockKey} className="mt-2">
                 <p className="text-xs text-slate-600">
-                  {block.blockKey} · {BLOCK_ACTION_LABEL[block.action] ?? block.action} · +{block.diff.added}/-{block.diff.removed} 行
+                  {block.blockKey} · {blockActionLabel(block.action)} · +{block.diff.added}/-{block.diff.removed} 行
                 </p>
                 <pre className="mt-1 max-h-40 overflow-auto rounded bg-slate-50 p-2 text-[11px] leading-relaxed">
                   {block.diff.rows.map((row, index) => (

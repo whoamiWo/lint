@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { LINT_RULES, isBlockingRule, ruleLayer, ruleSeverity, ruleMessage } from '@lintwiki/core/lint/rules';
-import { fingerprintIssue } from '@lintwiki/core/lint/fingerprint';
+import { fingerprintIssue, legacyFingerprintIssue } from '@lintwiki/core/lint/fingerprint';
 
 describe('Lint 规则表', () => {
   it('L0 规则 8 条、L2 规则 2 条，均有严重度与用户文案', () => {
@@ -52,7 +52,6 @@ describe('issue 指纹', () => {
 
   it('定位或证据变化则指纹变化', () => {
     const fingerprint = fingerprintIssue(base);
-    expect(fingerprintIssue({ ...base, line: 13 })).not.toBe(fingerprint);
     expect(fingerprintIssue({ ...base, pageKey: 'topics/auth' })).not.toBe(fingerprint);
     expect(fingerprintIssue({ ...base, evidence: 'topics/other' })).not.toBe(fingerprint);
     expect(fingerprintIssue({ ...base, ruleId: 'EMPTY_PAGE' })).not.toBe(fingerprint);
@@ -64,5 +63,14 @@ describe('issue 指纹', () => {
 
   it('证据为空与非空不产生相同指纹', () => {
     expect(fingerprintIssue({ ...base, evidence: '' })).not.toBe(fingerprintIssue({ ...base }));
+  });
+
+  it('行号不参与指纹：插入几行不该让同一问题变成「新问题」', () => {
+    // 回归：旧指纹含行号，页面顶部加两行后 muted 的裁决失效，问题以 open 身份复活。
+    const legacy = legacyFingerprintIssue({ ...base, line: 3 });
+    expect(fingerprintIssue(base)).toBe(fingerprintIssue({ ...base }));
+    expect(fingerprintIssue(base)).not.toBe(legacy);
+    expect(legacy).toBe(legacyFingerprintIssue({ ...base, line: 3 }));
+    expect(legacy).not.toBe(legacyFingerprintIssue({ ...base, line: 4 }));
   });
 });

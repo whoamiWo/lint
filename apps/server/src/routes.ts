@@ -202,11 +202,11 @@ async function adjudicate(workspace: Workspace, issueId: string, body: unknown):
   const issue = await workspace.store.getIssue(issueId);
   if (!issue) return fail('NOT_FOUND', { issueId });
 
+  // 快照不含行号：行号随页面编辑漂移，把它算进去会让「忽略」在几行插入后失效。
   const snapshot = evidenceSnapshotHash([
     issue.ruleId,
     issue.pageKey,
     issue.blockKey ?? '',
-    String(issue.line),
     issue.evidence,
   ]);
   const event = {

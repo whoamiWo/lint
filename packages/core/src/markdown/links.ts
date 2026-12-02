@@ -14,11 +14,23 @@ export function normalizeLinkTarget(raw: string): string {
   // 盘符绝对路径在 Wiki 内没有意义，不猜测其含义。
   if (/^[A-Za-z]:/.test(target)) return '';
   const withoutAnchor = target.split('#', 1)[0] ?? '';
-  const normalized = withoutAnchor.replaceAll('\\', '/').split('/').filter((part) => part !== '' && part !== '.');
+  // Markdown 链接里的空格与中文必须百分号编码；解码失败时保留原样，按原样匹配。
+  let decoded = withoutAnchor;
+  try {
+    decoded = decodeURIComponent(withoutAnchor);
+  } catch {
+    decoded = withoutAnchor;
+  }
+  const normalized = decoded.replaceAll('\\', '/').split('/').filter((part) => part !== '' && part !== '.');
   const stack: string[] = [];
   for (const part of normalized) {
-    if (part === '..') stack.pop();
-    else stack.push(part);
+    if (part === '..') {
+      // 保留越出当前目录的 '..'：归一化不知道所在页面，把它吃掉会把
+      // docs/sub 下的 ../sibling/b 错当成 sibling/b，误报断链。
+      // 真正需要抵消的中间段仍然抵消，由引擎按页面目录做最终归一。
+      if (stack.length > 0 && stack[stack.length - 1] !== '..') stack.pop();
+      else stack.push('..');
+    } else stack.push(part);
   }
   return stack.join('/').replace(/\.md$/i, '');
 }

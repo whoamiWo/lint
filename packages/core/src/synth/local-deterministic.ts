@@ -25,7 +25,9 @@ const LIST_ITEM = /^[ \t]{0,4}[-*][ \t]+(.*)$/;
 const FENCE = /^\s*(`{3,}|~{3,})/;
 
 /**
- * 本地确定性合成：把"二级标题下的无序列表项"作为条目，附带原始行号。
+ * 本地确定性合成：把"标题（一级或二级）下的无序列表项"作为条目，附带原始行号。
+ * 一级标题是文档标题：只写 `# 标题` 再写要点的笔记是最常见的形态，
+ * 若只认二级标题，这类笔记会静默生成空页面。
  * 不调用模型，失败模式可预测，是所有远端 provider 的基线与降级目标。
  */
 export function extractEntries(
@@ -70,7 +72,9 @@ export function extractEntries(
       continue;
     }
     if (/^#[ \t]+/.test(line)) {
-      inSection = false;
+      // 文档标题本身也开一个要点区域：标题之后、下一个二级标题之前的列表
+      // 视为该文档的要点。标题之前（前言区）的列表仍不抽取。
+      inSection = true;
       continue;
     }
     if (!inSection) continue;

@@ -355,9 +355,16 @@ export class SqliteStore implements StorePort {
     let reopened = 0;
 
     for (const issue of issues) {
-      const existing = this.#db.getSync<Row>('SELECT * FROM lint_issues WHERE fingerprint = ?', [
+      let existing = this.#db.getSync<Row>('SELECT * FROM lint_issues WHERE fingerprint = ?', [
         issue.fingerprint,
       ]);
+      if (existing === undefined && issue.legacyFingerprint !== undefined) {
+        // 升级过渡：旧版本的指纹含行号，同一问题在旧库里存的是另一个指纹。
+        // 找到就把这一行改写为新指纹，人工裁决（muted）随行保留，不必让用户重新忽略一次。
+        existing = this.#db.getSync<Row>('SELECT * FROM lint_issues WHERE fingerprint = ?', [
+          issue.legacyFingerprint,
+        ]);
+      }
       if (existing === undefined) {
         this.#db.runSync(
           `INSERT INTO lint_issues(id, rule_id, severity, status, fingerprint, page_key, block_key,
@@ -388,6 +395,7 @@ export class SqliteStore implements StorePort {
       this.#db.runSync(
         `UPDATE lint_issues
            SET last_seen_at = ?, line = ?, message = ?, hint = ?, evidence = ?, block_key = ?, source_path = ?,
+               fingerprint = ?, severity = ?,
                status = CASE WHEN status = 'muted' THEN 'muted' ELSE 'open' END,
                resolved_at = CASE WHEN status = 'muted' THEN resolved_at ELSE NULL END
          WHERE fingerprint = ?`,
@@ -400,6 +408,8 @@ export class SqliteStore implements StorePort {
           issue.blockKey,
           issue.sourcePath,
           issue.fingerprint,
+          issue.severity,
+          existing.fingerprint,
         ],
       );
       if (wasResolved && !isMuted) reopened += 1;

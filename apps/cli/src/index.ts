@@ -2,6 +2,7 @@ import { join, resolve } from 'node:path';
 import { APP_VERSION, ERROR_HINTS, LintWikiError } from '@lintwiki/core';
 import { silenceKnownWarnings } from '@lintwiki/core/runtime/warnings';
 import { SqliteStore } from '@lintwiki/storage';
+import { COMMAND_SPECS, parseArgs } from './args.js';
 import { runApplyCommand, runIssuesCommand } from './commands/apply.js';
 import { runExtractCommand } from './commands/extract.js';
 import { runDoctorCommand } from './commands/doctor.js';
@@ -45,40 +46,9 @@ const HELP = `LintWiki - 本地优先的 Markdown Wiki 编译器
   --help           显示帮助
   --version        显示版本
 
+所有选项都支持 --flag <值> 与 --flag=<值> 两种写法；未知选项会直接报错。
 --root 缺省为当前目录；该目录应包含 .lintwiki/config.json。
-写入相关命令将在后续版本提供。
 `;
-
-/** 解析 `--root <dir>` / `--root=<dir>`，不引入参数解析库。 */
-export function parseRootArg(argv: readonly string[]): string | undefined {
-  for (let index = 0; index < argv.length; index += 1) {
-    const arg = argv[index];
-    if (arg === '--root') return argv[index + 1];
-    if (arg?.startsWith('--root=')) {
-      const value = arg.slice('--root='.length);
-      return value.length > 0 ? value : undefined;
-    }
-  }
-  return undefined;
-}
-
-/** 需要取值的标志：缺值时必须报错，不能静默回退到默认值。 */
-const VALUED_FLAGS = ['--root', '--port', '--plan', '--run', '--source', '--key', '--note', '--conflict', '--winner', '--web-root'];
-
-/**
- * 找出「声明了需要取值、却没给值」的标志。
- * 典型场景：`apply --root`——若无校验会写回当前目录，覆盖用户文件。
- */
-export function findMissingFlagValue(argv: readonly string[]): string | undefined {
-  for (let index = 0; index < argv.length; index += 1) {
-    const arg = argv[index];
-    if (!arg || !arg.startsWith('--') || arg.includes('=')) continue;
-    if (!VALUED_FLAGS.includes(arg)) continue;
-    const value = argv[index + 1];
-    if (value === undefined || value.length === 0 || value.startsWith('--')) return arg;
-  }
-  return undefined;
-}
 
 /** 同步命令：帮助与版本。 */
 export function run(argv: readonly string[], io: CliIO): number {
@@ -97,35 +67,31 @@ export function run(argv: readonly string[], io: CliIO): number {
 
 /** 异步命令入口：需要真实 I/O，暴露以便测试注入 cwd。 */
 export async function runAsync(argv: readonly string[], io: CliIO, cwd = process.cwd()): Promise<number> {
-  const [command] = argv;
-  if (
-    command !== 'scan' &&
-    command !== 'preview' &&
-    command !== 'apply' &&
-    command !== 'issues' &&
-    command !== 'extract' &&
-    command !== 'serve' &&
-    command !== 'doctor' &&
-    command !== 'claims' &&
-    command !== 'conflicts' &&
-    command !== 'search'
-  ) {
-    return run(argv, io);
+  const [command, ...rest] = argv;
+  if (command === undefined) return run(argv, io);
+  const spec = COMMAND_SPECS[command];
+  if (spec === undefined) return run(argv, io);
+
+  const parsed = parseArgs(rest, spec);
+  if (!parsed.ok) {
+    io.err(`${parsed.message}\n请使用 lintwiki --help 查看可用命令与选项。\n`);
+    return 2;
   }
+  const { positionals, values, booleans } = parsed.args;
+  const rootValue = values.get('--root');
+  const workspace = rootValue === undefined ? cwd : resolve(cwd, rootValue);
+  const json = booleans.has('--json');
 
-  const root = parseRootArg(argv);
-  const workspace = root === undefined ? cwd : resolve(cwd, root);
-
-  // 须在执行任何读/写前先拦住缺值的标志。
-  const missing = findMissingFlagValue(argv);
-  if (missing) {
-    io.err(`${missing} 缺少取值。\n用法：lintwiki ${command} ${missing} <值>\n`);
+  // claims / conflicts 的第一个位置参数是子命令；search 的位置参数是查询词；
+  // 其余命令不接受位置参数——多写的东西不该被静默丢弃。
+  const takesPositional = command === 'claims' || command === 'conflicts' || command === 'search';
+  if (!takesPositional && positionals.length > 0) {
+    io.err(`多余的参数：${positionals.join(' ')}\n请使用 lintwiki --help 查看可用命令与选项。\n`);
     return 2;
   }
 
   if (command === 'serve') {
-    const portIndex = argv.indexOf('--port');
-    const portRaw = portIndex >= 0 ? argv[portIndex + 1] : undefined;
+    const portRaw = values.get('--port');
     let port: number | undefined;
     if (portRaw !== undefined) {
       const parsedPort = Number(portRaw);
@@ -136,16 +102,13 @@ export async function runAsync(argv: readonly string[], io: CliIO, cwd = process
       port = parsedPort;
     }
     try {
+      const webRoot = values.get('--web-root');
       return await runServeCommand({
         cwd: workspace,
-        ...(port ? { port } : {}),
-        noOpen: argv.includes('--no-open'),
-        selfCheck: argv.includes('--self-check'),
-        ...(() => {
-          const index = argv.indexOf('--web-root');
-          const value = index >= 0 ? argv[index + 1] : undefined;
-          return value ? { webRoot: value } : {};
-        })(),
+        ...(port !== undefined ? { port } : {}),
+        noOpen: booleans.has('--no-open'),
+        selfCheck: booleans.has('--self-check'),
+        ...(webRoot !== undefined ? { webRoot } : {}),
         out: io.out,
       });
     } catch (error) {
@@ -155,56 +118,47 @@ export async function runAsync(argv: readonly string[], io: CliIO, cwd = process
   }
 
   if (command === 'doctor') {
-    const runIndex = argv.indexOf('--run');
     return runDoctorCommand({
       cwd: workspace,
-      runId: runIndex >= 0 ? argv[runIndex + 1] : undefined,
-      recover: argv.includes('--recover'),
-      markCompleted: argv.includes('--mark-completed'),
-      json: argv.includes('--json'),
+      runId: values.get('--run'),
+      recover: booleans.has('--recover'),
+      markCompleted: booleans.has('--mark-completed'),
+      json,
       out: io.out,
     });
   }
 
   if (command === 'search') {
-    const queryParts: string[] = [];
-    for (let index = 1; index < argv.length; index += 1) {
-      const arg = argv[index];
-      if (arg === '--json') continue;
-      if (arg === '--root') { index += 1; continue; }
-      if (arg && !arg.startsWith('--')) queryParts.push(arg);
-    }
-    const query = queryParts.join(' ');
-    return runSearchCommand({ cwd: workspace, query, json: argv.includes('--json'), out: io.out, err: io.err });
+    return runSearchCommand({ cwd: workspace, query: positionals.join(' '), json, out: io.out, err: io.err });
   }
 
   if (command === 'conflicts') {
-    const sub = argv[1];
+    const sub = positionals[0];
     const action = sub === 'resolve' ? 'resolve' : 'list';
-    const conflictIndex = argv.indexOf('--conflict');
-    const winnerIndex = argv.indexOf('--winner');
+    const conflictKey = values.get('--conflict');
+    const winnerClaimKey = values.get('--winner');
     return runConflictsCommand({
       cwd: workspace,
       action,
-      ...(conflictIndex >= 0 ? { conflictKey: argv[conflictIndex + 1] } : {}),
-      ...(winnerIndex >= 0 ? { winnerClaimKey: argv[winnerIndex + 1] } : {}),
-      json: argv.includes('--json'),
+      ...(conflictKey !== undefined ? { conflictKey } : {}),
+      ...(winnerClaimKey !== undefined ? { winnerClaimKey } : {}),
+      json,
       out: io.out,
       err: io.err,
     });
   }
 
   if (command === 'claims') {
-    const sub = argv[1];
+    const sub = positionals[0];
     const action = sub === 'accept' || sub === 'reject' ? sub : 'list';
-    const keyIndex = argv.indexOf('--key');
-    const noteIndex = argv.indexOf('--note');
+    const key = values.get('--key');
+    const note = values.get('--note');
     return runClaimsCommand({
       cwd: workspace,
       action,
-      ...(keyIndex >= 0 ? { key: argv[keyIndex + 1] } : {}),
-      ...(noteIndex >= 0 ? { note: argv[noteIndex + 1] } : {}),
-      json: argv.includes('--json'),
+      ...(key !== undefined ? { key } : {}),
+      ...(note !== undefined ? { note } : {}),
+      json,
       out: io.out,
       err: io.err,
     });
@@ -219,34 +173,31 @@ export async function runAsync(argv: readonly string[], io: CliIO, cwd = process
       return await runPreviewCommand({
         cwd: workspace,
         store,
-        json: argv.includes('--json'),
+        json,
         out: io.out,
         loadConfig: loadConfigFromWorkspace,
       });
     }
     if (command === 'issues') {
-      return await runIssuesCommand({ store, json: argv.includes('--json'), out: io.out });
+      return await runIssuesCommand({ store, json, out: io.out });
     }
     if (command === 'extract') {
-      const sourceIndex = argv.indexOf('--source');
       return await runExtractCommand({
         cwd: workspace,
-        source: sourceIndex >= 0 ? argv[sourceIndex + 1] : undefined,
-        json: argv.includes('--json'),
-        allowRemote: argv.includes('--allow-remote'),
-        persist: argv.includes('--persist'),
+        source: values.get('--source'),
+        json,
+        allowRemote: booleans.has('--allow-remote'),
+        persist: booleans.has('--persist'),
         out: io.out,
         err: io.err,
         loadConfig: loadConfigFromWorkspace,
       });
     }
-    const planIndex = argv.indexOf('--plan');
-    const planId = planIndex >= 0 ? argv[planIndex + 1] : undefined;
     return await runApplyCommand({
       cwd: workspace,
       store,
-      planId,
-      json: argv.includes('--json'),
+      planId: values.get('--plan'),
+      json,
       out: io.out,
       loadConfig: loadConfigFromWorkspace,
     });

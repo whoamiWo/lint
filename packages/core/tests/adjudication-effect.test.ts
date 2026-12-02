@@ -64,11 +64,12 @@ async function writeAdjudication(ws: Awaited<ReturnType<typeof setup>>, target: 
   line: number;
   evidence: string;
 }, decision: 'mute' | 'reject' | 'accept' | 'defer') {
+  // 快照不含行号：与 apps/server/src/routes.ts 的裁决契约保持一致。
+  // （行号漂移不应推翻用户的忽略/驳回决定。）
   const snapshot = evidenceSnapshotHash([
     target.ruleId,
     target.pageKey,
     target.blockKey ?? '',
-    String(target.line),
     target.evidence,
   ]);
   const path = join(ws.root, '.lintwiki', 'adjudications.jsonl');

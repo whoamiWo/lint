@@ -1,12 +1,14 @@
 import { extractLinks } from '../markdown/links.js';
 import { parseBlocks } from '../markdown/block.js';
 import { LINT_RULES, type LintRuleId, type LintSeverity } from './rules.js';
-import { fingerprintIssue } from './fingerprint.js';
+import { fingerprintIssue, legacyFingerprintIssue } from './fingerprint.js';
 
 export interface LintIssueDraft {
   ruleId: LintRuleId;
   severity: LintSeverity;
   fingerprint: string;
+  /** 旧版（含行号）指纹，仅用于把升级前落库的裁决迁移到新指纹。 */
+  legacyFingerprint: string;
   pageKey: string;
   blockKey: string | null;
   sourcePath: string | null;
@@ -33,7 +35,8 @@ export function makeIssue(
   return {
     ruleId,
     severity: rule.severity,
-    fingerprint: fingerprintIssue({ ruleId, pageKey: input.pageKey, blockKey, line: input.line, evidence: input.evidence }),
+    fingerprint: fingerprintIssue({ ruleId, pageKey: input.pageKey, blockKey, evidence: input.evidence }),
+    legacyFingerprint: legacyFingerprintIssue({ ruleId, pageKey: input.pageKey, blockKey, line: input.line, evidence: input.evidence }),
     pageKey: input.pageKey,
     blockKey,
     sourcePath: input.sourcePath ?? null,

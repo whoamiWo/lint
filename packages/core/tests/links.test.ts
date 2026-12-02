@@ -51,7 +51,8 @@ describe('链接提取（remark AST，只读）', () => {
 
   it('normalizeLinkTarget 归一化相对路径与扩展名', () => {
     expect(normalizeLinkTarget('./topics/cache.md')).toBe('topics/cache');
-    expect(normalizeLinkTarget('../topics/cache.md')).toBe('topics/cache');
+    // 前缀的 '..' 必须保留：调用方还要按页面目录再归一，提前吃掉会误判断链。
+    expect(normalizeLinkTarget('../topics/cache.md')).toBe('../topics/cache');
     expect(normalizeLinkTarget('topics/cache#section')).toBe('topics/cache');
     expect(normalizeLinkTarget('topics/cache')).toBe('topics/cache');
     expect(normalizeLinkTarget('C:\\abs\\x.md')).toBe('');

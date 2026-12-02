@@ -65,6 +65,11 @@ async function main() {
   compress(zipPath);
 
   const zip = await readFile(zipPath);
+  // tar -a 只有 bsdtar 才会按扩展名输出 zip；GNU tar 会写 tar 字节却顶着 .zip 后缀，
+  // 发布脚本照样退出码 0（假绿）。用魔数校验产物，失败时直接报错。
+  if (zip.length < 4 || zip[0] !== 0x50 || zip[1] !== 0x4b) {
+    throw new Error('tar 产物不是 ZIP（需要 bsdtar）：Windows 请用系统 tar.exe，Linux/macOS 请安装 bsdtar。');
+  }
   const digest = createHash('sha256').update(zip).digest('hex');
   await (await import('node:fs/promises')).writeFile(checksumPath, `${digest}  ${zipName}\n`);
 

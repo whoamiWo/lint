@@ -66,12 +66,17 @@ export function createApi(options: ApiClientOptions) {
         ...init.headers,
       },
     });
-    const body = (await response.json()) as T & {
-      code?: string;
-      message?: string;
-      hint?: string;
-      details?: Record<string, unknown>;
-    };
+    // 先按文本读：反向代理或网关可能返回 HTML 错误页，直接 .json() 会抛出
+    // 难以辨认的 SyntaxError，最后落到「操作失败，请重试」这句空话上。
+    const text = await response.text();
+    let body: T & { code?: string; message?: string; hint?: string; details?: Record<string, unknown> };
+    try {
+      body = JSON.parse(text) as typeof body;
+    } catch {
+      throw new ApiError(response.status, 'BAD_RESPONSE', '服务返回了无法解析的内容。', {
+        hint: '请确认 LintWiki 服务与界面是同一个版本，然后重试。',
+      });
+    }
     if (!response.ok) {
       throw new ApiError(response.status, body.code ?? 'HTTP_ERROR', body.message ?? '请求失败', {
         ...(body.hint !== undefined ? { hint: body.hint } : {}),

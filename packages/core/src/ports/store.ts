@@ -94,6 +94,8 @@ export interface NewLintIssue {
   ruleId: string;
   severity: 'error' | 'warning' | 'info';
   fingerprint: string;
+  /** 旧版（含行号）指纹；存储层凭它把升级前落库的裁决迁移到新指纹。 */
+  legacyFingerprint?: string;
   pageKey: string;
   blockKey: string | null;
   sourcePath: string | null;
