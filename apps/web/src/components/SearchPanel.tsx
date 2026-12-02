@@ -1,11 +1,12 @@
 import { useRef, useState } from 'react';
 import type { SearchHit } from '../api';
 import { describeFailure } from '../error-phase';
+import { highlightTerms } from '../search-tokenize';
 import { HighlightText } from './HighlightText';
 
-/** 搜索词拆成多个 needle：server 摘要围绕首个词截取，组合字符串在摘要里往往并不存在。 */
+/** 高亮词与 MATCH 查询用同一套清洗：原词带引号/星号时在正文里并不存在，高亮会全部落空。 */
 export function queryNeedles(query: string): string[] {
-  return query.trim().split(/\s+/).filter((term) => term.length > 0);
+  return highlightTerms(query);
 }
 
 export function SearchPanel({

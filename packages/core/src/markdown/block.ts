@@ -31,12 +31,7 @@ export interface ParseBlocksResult {
   errors: BlockParseError[];
 }
 
-interface SourceLine {
-  start: number;
-  contentEnd: number;
-  next: number;
-  content: string;
-}
+import { splitLinesWithOffsets, type SourceLine } from './lines.js';
 
 interface OpenBlock {
   key: string;
@@ -50,34 +45,6 @@ const END_MARKER = /^\s*<!--\s*wiki:auto:end\b([^>]*)-->\s*$/;
 const INDENTED_CODE = /^(?: {4}|\t)/;
 const KEY_ATTRIBUTE = /(?:^|\s)key\s*=\s*(?:"([^"]+)"|'([^']+)'|([^\s]+))/;
 const FENCE_OPEN = /^\s*(`{3,}|~{3,})/;
-
-function splitLines(raw: string): SourceLine[] {
-  const result: SourceLine[] = [];
-  let start = 0;
-
-  while (start < raw.length) {
-    let newline = raw.indexOf('\n', start);
-    if (newline === -1) newline = raw.length;
-    const hasLf = newline < raw.length;
-    const contentEnd = hasLf && newline > start && raw[newline - 1] === '\r' ? newline - 1 : newline;
-    const next = hasLf ? newline + 1 : newline;
-
-    // Lone CR is also a line ending; preserve it as part of the next offset.
-    if (!hasLf) {
-      const loneCr = raw.indexOf('\r', start);
-      if (loneCr !== -1) {
-        result.push({ start, contentEnd: loneCr, next: loneCr + 1, content: raw.slice(start, loneCr) });
-        start = loneCr + 1;
-        continue;
-      }
-    }
-
-    result.push({ start, contentEnd, next, content: raw.slice(start, contentEnd) });
-    start = next;
-  }
-
-  return result;
-}
 
 function markerKey(attributes: string): string | undefined {
   const match = KEY_ATTRIBUTE.exec(attributes);
@@ -113,7 +80,7 @@ function addError(
  * fenced code 内的伪标记一律忽略；任何结构错误都返回给调用者，写入层必须拒绝。
  */
 export function parseBlocks(raw: string): ParseBlocksResult {
-  const lines = splitLines(raw);
+  const lines = splitLinesWithOffsets(raw);
   const blocks: BlockSpan[] = [];
   const errors: BlockParseError[] = [];
   const seen = new Set<string>();

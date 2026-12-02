@@ -50,8 +50,8 @@ const PACKAGE_ROOTS = {
  */
 const TYPE_ONLY = new Set(['types.ts']);
 
-/** 说明符提取：覆盖 from、动态 import() 与 require()。 */
-const SPECIFIER = /(?:from\s*|import\s*\(\s*|require\s*\(\s*)['"]([^'"]+)['"]/g;
+/** 说明符提取：覆盖副作用 import、from、动态 import() 与 require()。 */
+const SPECIFIER = /(?:\bfrom\s*|\bimport\s*\(\s*|\brequire\s*\(\s*|^\s*import\s*)['"]([^'"]+)['"]/gm;
 
 function walk(directory, options = { excludeTests: true }, out = []) {
   if (!existsSync(directory)) return out;

@@ -3,6 +3,7 @@ import { normalizeForComparison } from '../markdown/inline.js';
 import { RawClaimSchema } from './schema.js';
 import type { Claim, ClaimDrop, NormalizedClaims } from './types.js';
 import type { ExtractionProvenance, RawClaim } from '../ports/llm.js';
+import { splitLines } from '../markdown/lines.js';
 
 function validRelativePath(path: string): boolean {
   return path.length > 0 && !path.startsWith('/') && !path.startsWith('\\') && !/^[A-Za-z]:/.test(path) && !path.split(/[\\/]/).includes('..');
@@ -16,7 +17,7 @@ function validRelativePath(path: string): boolean {
  * 模型也常把跨行引用写成一行。比较的是「读起来的文字」，不是原始字节。
  */
 function quoteExists(content: string, quote: string, startLine: number, endLine: number): boolean {
-  const lines = content.split(/\r?\n/);
+  const lines = splitLines(content);
   if (startLine < 1 || endLine < startLine || endLine > lines.length) return false;
   const excerpt = lines.slice(startLine - 1, endLine).join('\n');
   if (excerpt.includes(quote)) return true;
@@ -113,7 +114,7 @@ export function normalizeClaims(input: {
       dropped.push({ reason: 'INVALID_PATH', claim: candidate });
       continue;
     }
-    const lineCount = input.sourceContent.split(/\r?\n/).length;
+    const lineCount = splitLines(input.sourceContent).length;
     if (evidence.startLine < 1 || evidence.endLine < evidence.startLine || evidence.endLine > lineCount) {
       dropped.push({ reason: 'INVALID_LINE', claim: candidate });
       continue;

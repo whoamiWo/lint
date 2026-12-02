@@ -25,7 +25,7 @@ async function main() {
   await mkdir(outDir, { recursive: true });
 
   await build({
-    entryPoints: [join(root, 'apps/cli/src/index.ts')],
+    entryPoints: [join(root, 'apps/cli/src/main.ts')],
     outfile: join(outDir, 'lintwiki.mjs'),
     bundle: true,
     platform: 'node',

@@ -19,7 +19,7 @@ describe('local-deterministic 合成', () => {
       '',
       '## 例外',
       '* 敏感内容不缓存。',
-      '1. 有序列表暂不抽取。',
+      '1. 有序列表也算要点（S7.45 补齐）。',
     ].join('\n');
     const result = extractEntries({ relativePath: 'adr/cache.md', raw });
 
@@ -28,6 +28,7 @@ describe('local-deterministic 合成', () => {
       { text: '使用本地缓存。', line: 8 },
       { text: '缓存过期时间为 10 分钟。', line: 9 },
       { text: '敏感内容不缓存。', line: 14 },
+      { text: '有序列表也算要点（S7.45 补齐）。', line: 15 },
     ]);
   });
 
@@ -44,7 +45,16 @@ describe('local-deterministic 合成', () => {
       '```',
       '- real',
     ].join('\n');
-    expect(extractEntries({ relativePath: 'a.md', raw }).entries).toEqual([{ text: 'real', line: 10 }]);
+    // 缩进代码块里的伪列表项同样不抽（S7.45）。
+    // 缩进代码块里的「伪列表项」：缩进代码块整体不进入要点区。
+    // 注意：LintWiki 约定缩进的列表项是嵌套列表（不是代码），
+    // 所以这里用真正的代码行（非列表语法）验证代码块状态机。
+    const withIndentedCode = `${raw}
+
+    code line
+    - indented code
+`;
+    expect(extractEntries({ relativePath: 'a.md', raw: withIndentedCode }).entries).toEqual([{ text: 'real', line: 10 }]);
   });
 
   it('支持四空格缩进列表，跳过空条目和超长条目', () => {

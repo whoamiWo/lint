@@ -7,6 +7,13 @@ import { appendAdjudicationToFile } from '@lintwiki/core/adjudication/append';
 import type { ClaimPayload } from '@lintwiki/core/adjudication/types';
 import { computeStoredConflicts } from '@lintwiki/core/claims/conflicts-db';
 import { SqliteStore } from '@lintwiki/storage';
+import { LintWikiError, ERROR_HINTS } from '@lintwiki/core';
+
+function reportStoreError(error: unknown, err: (text: string) => void): number {
+  if (error instanceof LintWikiError) err(`${error.message}\n提示：${ERROR_HINTS[error.code]}\n`);
+  else err(`${error instanceof Error ? error.message : '未知错误'}\n`);
+  return 2;
+}
 
 export interface ClaimsOptions {
   cwd: string;
@@ -35,7 +42,12 @@ async function readDecisions(root: string) {
  * accept 会把 claim 内容写进 JSONL payload，使已接受内容不依赖 SQLite 存活。
  */
 export async function runClaimsCommand(options: ClaimsOptions): Promise<number> {
-  const store = new SqliteStore({ filename: join(options.cwd, '.lintwiki', 'index.sqlite') });
+  let store: SqliteStore;
+  try {
+    store = new SqliteStore({ filename: join(options.cwd, '.lintwiki', 'index.sqlite') });
+  } catch (error) {
+    return reportStoreError(error, options.err);
+  }
   try {
     // entries 区块存的是「已渲染进页面的条目」，不是待裁决候选。
     // 混进来会让用户对着一个 accept 无效的 key 点确认，实际什么都没发生。
@@ -132,7 +144,12 @@ export interface ConflictsOptions {
  * resolve 的语义与 Web 一致：接受胜方、驳回其余成员，不自动改写 Wiki。
  */
 export async function runConflictsCommand(options: ConflictsOptions): Promise<number> {
-  const store = new SqliteStore({ filename: join(options.cwd, '.lintwiki', 'index.sqlite') });
+  let store: SqliteStore;
+  try {
+    store = new SqliteStore({ filename: join(options.cwd, '.lintwiki', 'index.sqlite') });
+  } catch (error) {
+    return reportStoreError(error, options.err);
+  }
   try {
     const events = await readDecisions(options.cwd);
     const decisions = foldClaimDecisions(events);

@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import type { AdjudicationEvent, ClaimPayload } from './types.js';
 import { evidenceSnapshotHash, foldAdjudications, parseAdjudications } from './jsonl.js';
 import { claimKeyCandidates } from '../claims/normalize.js';
+import { encodeCodeSpan } from '../markdown/source-ref.js';
 import type { LintIssueRecord, LintIssueStatus } from '../ports/store.js';
 
 export interface AcceptedClaim extends ClaimPayload {
@@ -82,7 +83,9 @@ export function readClaimDecisions(content: string): ClaimDecisionSummary {
  * 否则重建索引会算出另一个 claimKey，用户的「已接受」会翻回「待裁决」。
  */
 export function renderAcceptedClaim(claim: AcceptedClaim): string {
-  return `- ${claim.text}（来源：\`${claim.sourcePath}:${claim.startLine}\` · 已接受）\n`;
+  // 与 renderEntries 同一套编码：反引号路径、] / | 转义都要能 round-trip，
+  // 否则重建索引时这条已接受结论会被漏掉（claimKey 对不上）。
+  return `- ${claim.text}（来源：${encodeCodeSpan(`${claim.sourcePath}:${claim.startLine}`)} · 已接受）\n`;
 }
 
 export type ConflictDecision = 'resolve' | 'dismiss' | 'reopen';

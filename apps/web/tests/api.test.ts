@@ -160,3 +160,11 @@ describe('错误体里的提示与细节', () => {
     expect(error.details).toBeUndefined();
   });
 });
+
+describe('搜索高亮词与 MATCH 清洗一致（S7.45）', () => {
+  it('分隔标点而不拼接，剔除引号与星号', async () => {
+    const { highlightTerms } = await import('../src/search-tokenize');
+    expect(highlightTerms('node.js')).toEqual(['node', 'js']);
+    expect(highlightTerms('"缓存"*')).toEqual(['缓存']);
+  });
+});

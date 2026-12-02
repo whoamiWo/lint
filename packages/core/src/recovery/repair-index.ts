@@ -4,6 +4,8 @@ import type { LintWikiConfig } from '../config/schema.js';
 import { parseFrontmatter } from '../markdown/frontmatter.js';
 import { parseBlocks } from '../markdown/block.js';
 import { scanMarkdown, sha256 } from '../markdown/scan.js';
+import { splitLines } from '../markdown/lines.js';
+import { parseSourceAnnotation } from '../markdown/source-ref.js';
 import { resolvePageKey } from '../mapping/page-key.js';
 import type { StorePort } from '../ports/store.js';
 
@@ -60,6 +62,7 @@ export async function repairIndex(options: {
   }
 
   const scannedPages = await scanMarkdown(wikiDir);
+  const existingPages = await options.store.listPages();
   let pages = 0;
   let blocks = 0;
   const collected: { pageKey: string; path: string; raw: string }[] = [];
@@ -103,18 +106,14 @@ export async function repairIndex(options: {
       }
       if (span.key === 'entries') {
         const claims = [];
-        const rows = content.split(/\r?\n/);
+        const rows = splitLines(content);
         for (let index = 0; index < rows.length; index += 1) {
           const row = rows[index] ?? '';
           // 已接受候选的行尾会带「· 已接受」标记，重建时同样要识别，
           // 否则删索引重建后这些条目从候选列表里消失。
-          const match = /^\s*[-*]\s+(.+?)（来源：`([^`]+):(\d+)`(?: · 已接受)?）\s*$/.exec(row);
-          if (!match?.[1] || !match[2] || !match[3]) continue;
-          const text = match[1];
-          // renderEntries 会把来源路径里的 ] 与 | 转义成 \] 、\| 写进页面；
-          // claimKey 用的是原始路径，重建时必须反转义，否则两侧哈希漂移。
-          const sourcePath = (match[2] ?? '').replaceAll('\\]', ']').replaceAll('\\|', '|');
-          const line = Number(match[3]);
+          const parsed = parseSourceAnnotation(row);
+          if (!parsed) continue;
+          const { text, sourcePath, line } = parsed;
           const claimKey = sha256(`${pageKey}\\0entries\\0${sourcePath}\\0${line}\\0${text}`);
           const previous = existingClaims.get(claimKey);
           claims.push({
@@ -144,6 +143,14 @@ export async function repairIndex(options: {
 
   // 全文索引同理：可重建，但必须重建，否则恢复后搜索是空的。
   await options.store.rebuildSearchIndex(collected);
+
+  // 与 sources 一样按磁盘收敛：页面被删除后 pages/blocks/claims/FTS 都要清，
+  // 否则 /api/pages 永远列出幽灵页，点开却是 NOT_FOUND。
+  const seenPages = new Set(collected.map((page) => page.pageKey));
+  for (const existing of existingPages) {
+    if (seenPages.has(existing.pageKey)) continue;
+    await options.store.deletePage(existing.pageKey);
+  }
 
   return { sources, pages, blocks, deletedSources };
 }

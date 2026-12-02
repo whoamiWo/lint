@@ -46,8 +46,10 @@ describe('CJK 分词', () => {
     expect(buildMatchQuery('***')).toBeNull();
   });
 
-  it('查询里的双引号被转义，不会破坏 FTS 语法', () => {
-    expect(buildMatchQuery('a"b')).toBe('"ab"');
+  it('查询里的引号按分隔符处理，不进入 FTS 语法（S7.45：不再拼接）', () => {
+    // a"b 在索引里是两个相邻 token，查询也应是短语 "a b"；
+    // 拼成 "ab" 会漏召回（索引里根本没有 ab 这个 token）。
+    expect(buildMatchQuery('a"b')).toBe('"a b"');
     expect(buildMatchQuery('缓"存')).toBe('"缓 存"');
   });
 });

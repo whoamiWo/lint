@@ -18,6 +18,7 @@ import { dirname } from 'node:path';
 import { NodeSqliteDatabase } from './db/node-sqlite.js';
 import { MIGRATIONS, SCHEMA_VERSION } from './schema.js';
 import { LintWikiError } from '@lintwiki/core';
+import { silenceKnownWarnings } from '@lintwiki/core/runtime/warnings';
 import { spaceCjk } from '@lintwiki/core/search/tokenize';
 
 interface Row extends Record<string, unknown> {}
@@ -51,13 +52,26 @@ function asBlock(row: Row): BlockSnapshot {
 }
 
 function asRun(row: Row): RunSnapshot {
+  let summary: Record<string, unknown>;
+  try {
+    const parsed: unknown = JSON.parse(String(row.summary));
+    if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) throw new Error('summary is not an object');
+    summary = parsed as Record<string, unknown>;
+  } catch (error) {
+    // 损坏的持久化数据是 DB_ERROR，不是裸 SyntaxError 冒到 API 变成 500 INTERNAL。
+    throw new LintWikiError('DB_ERROR', {
+      detailMessage: '运行记录的 summary 不是合法 JSON 对象。',
+      details: { runId: String(row.id) },
+      cause: error,
+    });
+  }
   return {
     id: String(row.id),
     mode: row.mode === 'scan' ? 'scan' : row.mode === 'plan' ? 'plan' : 'apply',
     startedAt: String(row.started_at),
     finishedAt: row.finished_at === null ? null : String(row.finished_at),
     status: row.status === 'success' || row.status === 'failed' ? row.status : 'running',
-    summary: JSON.parse(String(row.summary)) as Record<string, unknown>,
+    summary,
   };
 }
 
@@ -104,8 +118,20 @@ export class SqliteStore implements StorePort {
 
   constructor(options: SqliteStoreOptions) {
     if (options.filename !== ':memory:') mkdirSync(dirname(options.filename), { recursive: true });
-    this.#db = new NodeSqliteDatabase(options.filename);
-    this.#migrateSync();
+    // node:sqlite 的 ExperimentalWarning 在首次 new DatabaseSync 时才发出；
+    // 在 storage 构造器兜底，确保 tsx 静态 import 顺序也不会漏掉。
+    silenceKnownWarnings();
+    try {
+      this.#db = new NodeSqliteDatabase(options.filename);
+      this.#migrateSync();
+    } catch (error) {
+      if (error instanceof LintWikiError) throw error;
+      // 打开/读取损坏索引也遵守 DB_ERROR 契约，不能泄漏裸 sqlite 错误。
+      throw new LintWikiError('DB_ERROR', {
+        detailMessage: '无法打开本地索引；文件可能损坏。请删除 .lintwiki/index.sqlite 后重新运行（会重建索引，不改 Markdown）。',
+        cause: error,
+      });
+    }
   }
 
   #migrateSync(): void {
@@ -186,6 +212,15 @@ export class SqliteStore implements StorePort {
        ON CONFLICT(page_key) DO UPDATE SET path=excluded.path, content_hash=excluded.content_hash, updated_at=excluded.updated_at`,
       [page.pageKey, page.path, page.contentHash, page.updatedAt],
     );
+  }
+
+  async deletePage(pageKey: string): Promise<void> {
+    // 无 FK 级联（claims/issues 有历史价值，单独处理）：派生记录一并清掉。
+    this.#db.runSync('DELETE FROM blocks WHERE page_key = ?', [pageKey]);
+    this.#db.runSync('DELETE FROM block_provenance WHERE page_key = ?', [pageKey]);
+    this.#db.runSync('DELETE FROM claims WHERE page_key = ?', [pageKey]);
+    this.#db.runSync('DELETE FROM page_fts WHERE page_key = ?', [pageKey]);
+    this.#db.runSync('DELETE FROM pages WHERE page_key = ?', [pageKey]);
   }
 
   async listPages(): Promise<PageSnapshot[]> {
@@ -297,9 +332,17 @@ export class SqliteStore implements StorePort {
   }
 
   async searchPages(matchQuery: string, limit = 50): Promise<import('@lintwiki/core/ports/store').SearchDocMatch[]> {
+    // limit 必须是正整数：NaN / 小数会让 SQLite 直接抛 datatype mismatch，
+    // 未包装就逃出 store，调用方拿不到 LintWikiError（违反错误码契约）。
+    if (!Number.isInteger(limit) || limit < 1) {
+      throw new LintWikiError('CONFIG_INVALID', {
+        detailMessage: `搜索条数上限必须是正整数，收到 ${String(limit)}。`,
+        details: { limit: String(limit) },
+      });
+    }
     const rows = this.#db.allSync<Row>(
-      'SELECT page_fts.page_key, pages.path, page_fts.raw, bm25(page_fts) AS score FROM page_fts JOIN pages ON pages.page_key = page_fts.page_key WHERE page_fts MATCH ? ORDER BY score LIMIT ?',
-      [matchQuery, Math.max(1, Math.min(limit, 200))],
+      'SELECT page_fts.page_key, pages.path, page_fts.raw, bm25(page_fts) AS score FROM page_fts JOIN pages ON pages.page_key = page_fts.page_key WHERE page_fts MATCH ? ORDER BY score, page_fts.rowid LIMIT ?',
+      [matchQuery, Math.min(limit, 200)],
     );
     return rows.map((row) => ({
       pageKey: String(row.page_key),

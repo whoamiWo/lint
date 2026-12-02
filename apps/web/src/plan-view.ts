@@ -28,6 +28,7 @@ const SKIPPED_REASON_LABEL: Record<string, string> = {
   invalid_page_key: '页面标识不合法',
   block_malformed: '区块标记损坏',
   not_managed: '不是自动生成的页面',
+  page_key_collision: '页面标识与另一个来源只差大小写（会写到同一个文件）',
 };
 
 /** 页面级 reason（build-plan 的 page.reason）：为什么这一页没写。 */

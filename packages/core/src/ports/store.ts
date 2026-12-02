@@ -132,6 +132,8 @@ export interface StorePort {
   getPage(pageKey: string): Promise<PageSnapshot | undefined>;
   upsertPage(page: PageSnapshot): Promise<void>;
   listPages(): Promise<PageSnapshot[]>;
+  /** 页面被删除后清理派生记录（blocks/provenance/claims/FTS），避免列表里出现幽灵页。 */
+  deletePage(pageKey: string): Promise<void>;
 
   upsertBlock(block: BlockSnapshot): Promise<void>;
   listBlocks(pageKey: string): Promise<BlockSnapshot[]>;

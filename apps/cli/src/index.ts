@@ -1,6 +1,5 @@
 import { join, resolve } from 'node:path';
 import { APP_VERSION, ERROR_HINTS, LintWikiError } from '@lintwiki/core';
-import { silenceKnownWarnings } from '@lintwiki/core/runtime/warnings';
 import { SqliteStore } from '@lintwiki/storage';
 import { COMMAND_SPECS, parseArgs } from './args.js';
 import { runApplyCommand, runIssuesCommand } from './commands/apply.js';
@@ -117,19 +116,36 @@ export async function runAsync(argv: readonly string[], io: CliIO, cwd = process
     }
   }
 
+  const reportError = (error: unknown): number => {
+    if (error instanceof LintWikiError) {
+      io.err(`${error.message}\n提示：${ERROR_HINTS[error.code]}\n`);
+      return 2;
+    }
+    io.err(`${error instanceof Error ? error.message : '未知错误'}\n`);
+    return 2;
+  };
+
   if (command === 'doctor') {
-    return runDoctorCommand({
-      cwd: workspace,
-      runId: values.get('--run'),
-      recover: booleans.has('--recover'),
-      markCompleted: booleans.has('--mark-completed'),
-      json,
-      out: io.out,
-    });
+    try {
+      return await runDoctorCommand({
+        cwd: workspace,
+        runId: values.get('--run'),
+        recover: booleans.has('--recover'),
+        markCompleted: booleans.has('--mark-completed'),
+        json,
+        out: io.out,
+      });
+    } catch (error) {
+      return reportError(error);
+    }
   }
 
   if (command === 'search') {
-    return runSearchCommand({ cwd: workspace, query: positionals.join(' '), json, out: io.out, err: io.err });
+    try {
+      return await runSearchCommand({ cwd: workspace, query: positionals.join(' '), json, out: io.out, err: io.err });
+    } catch (error) {
+      return reportError(error);
+    }
   }
 
   if (command === 'conflicts') {
@@ -138,16 +154,20 @@ export async function runAsync(argv: readonly string[], io: CliIO, cwd = process
     const conflictKey = values.get('--conflict');
     const winnerClaimKey = values.get('--winner');
     const note = values.get('--note');
-    return runConflictsCommand({
-      cwd: workspace,
-      action,
-      ...(conflictKey !== undefined ? { conflictKey } : {}),
-      ...(winnerClaimKey !== undefined ? { winnerClaimKey } : {}),
-      ...(note !== undefined ? { note } : {}),
-      json,
-      out: io.out,
-      err: io.err,
-    });
+    try {
+      return await runConflictsCommand({
+        cwd: workspace,
+        action,
+        ...(conflictKey !== undefined ? { conflictKey } : {}),
+        ...(winnerClaimKey !== undefined ? { winnerClaimKey } : {}),
+        ...(note !== undefined ? { note } : {}),
+        json,
+        out: io.out,
+        err: io.err,
+      });
+    } catch (error) {
+      return reportError(error);
+    }
   }
 
   if (command === 'claims') {
@@ -155,19 +175,25 @@ export async function runAsync(argv: readonly string[], io: CliIO, cwd = process
     const action = sub === 'accept' || sub === 'reject' ? sub : 'list';
     const key = values.get('--key');
     const note = values.get('--note');
-    return runClaimsCommand({
-      cwd: workspace,
-      action,
-      ...(key !== undefined ? { key } : {}),
-      ...(note !== undefined ? { note } : {}),
-      json,
-      out: io.out,
-      err: io.err,
-    });
+    try {
+      return await runClaimsCommand({
+        cwd: workspace,
+        action,
+        ...(key !== undefined ? { key } : {}),
+        ...(note !== undefined ? { note } : {}),
+        json,
+        out: io.out,
+        err: io.err,
+      });
+    } catch (error) {
+      return reportError(error);
+    }
   }
 
-  const store = new SqliteStore({ filename: join(workspace, '.lintwiki', 'index.sqlite') });
+  let store: SqliteStore | undefined;
   try {
+    // 创建 store 本身就可能因损坏 DB / 迁移失败抛错，必须在错误边界内。
+    store = new SqliteStore({ filename: join(workspace, '.lintwiki', 'index.sqlite') });
     if (command === 'scan') {
       return await runScanCommand({ cwd: workspace, store, out: io.out, loadConfig: loadConfigFromWorkspace });
     }
@@ -204,18 +230,15 @@ export async function runAsync(argv: readonly string[], io: CliIO, cwd = process
       loadConfig: loadConfigFromWorkspace,
     });
   } catch (error) {
-    if (error instanceof LintWikiError) {
-      io.err(`${error.message}\n提示：${ERROR_HINTS[error.code]}\n`);
-      return 2;
-    }
-    io.err(`${error instanceof Error ? error.message : '未知错误'}\n`);
-    return 2;
+    return reportError(error);
   } finally {
-    await store.close();
+    if (store) await store.close();
   }
 }
 
-if (process.argv[1] && import.meta.url === new URL(`file://${process.argv[1].replaceAll('\\', '/')}`).href) {
+if (process.argv[1] && import.meta.url === new URL(`file://${process.argv[1].replaceAll('\\', '/')}`).href && process.env.LINTWIKI_MAIN_ENTRY !== '1') {
+  // 保留直接执行 src/index.ts 的兼容路径；正式入口 main.ts 会在加载本文件前安装过滤。
+  const { silenceKnownWarnings } = await import('@lintwiki/core/runtime/warnings');
   silenceKnownWarnings();
   const io: CliIO = {
     out: (text) => process.stdout.write(text),

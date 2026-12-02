@@ -3,6 +3,8 @@
  * 理由：S1 只需要读取少数映射键；边界明确比通用性更重要。
  */
 
+import { splitLinesWithOffsets } from './lines.js';
+
 export interface FrontmatterResult {
   data: Record<string, string>;
   /** frontmatter 之后的正文（无 frontmatter 时为原文）。 */
@@ -47,19 +49,22 @@ export function parseFrontmatter(raw: string): FrontmatterResult {
   const empty: FrontmatterResult = { data: {}, body: raw, bodyStartLine: 1, closed: false };
   if (!frontmatterInput.startsWith('---')) return empty;
 
-  const lines = frontmatterInput.split(/\r?\n/);
-  if (lines.length < 2 || !DELIMITER.test(lines[0] ?? '')) return empty;
+  const lines = splitLinesWithOffsets(frontmatterInput);
+  if (lines.length < 2 || !DELIMITER.test(lines[0]?.content ?? '')) return empty;
 
   const data: Record<string, string> = {};
   let index = 1;
   for (; index < lines.length; index += 1) {
-    const line = lines[index] ?? '';
-    if (DELIMITER.test(line)) {
-      const body = lines.slice(index + 1).join(raw.includes('\r\n') ? '\r\n' : '\n');
+    const line = lines[index];
+    if (!line) break;
+    if (DELIMITER.test(line.content)) {
+      // 正文按偏移切，不重新 join：重新拼接会把孤立 CR 改成 LF、
+      // 也会把混合换行风格悄悄归一，导致后续行号与磁盘内容对不上。
+      const body = frontmatterInput.slice(line.next);
       return { data, body, bodyStartLine: index + 2, closed: true };
     }
-    if (line.trim() === '' || line.trimStart().startsWith('#')) continue;
-    const match = KEY_VALUE.exec(line);
+    if (line.content.trim() === '' || line.content.trimStart().startsWith('#')) continue;
+    const match = KEY_VALUE.exec(line.content);
     if (!match) continue;
     const key = match[1];
     if (!key) continue;

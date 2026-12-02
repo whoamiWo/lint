@@ -1,4 +1,5 @@
 import type { SearchDocMatch } from '../ports/store.js';
+import { queryTerms } from './tokenize.js';
 
 export interface SearchHit {
   pageKey: string;
@@ -15,17 +16,29 @@ export interface SearchHit {
 export function makeSnippet(raw: string, query: string, maxLength = 96): string {
   const normalized = raw.replace(/\s+/g, ' ').trim();
   const haystack = normalized.toLowerCase();
-  const firstTerm = query
-    .trim()
-    .split(/\s+/)
-    .find((term) => term.length > 0);
-  const needle = (firstTerm ?? '').toLowerCase();
-  const offset = needle.length > 0 ? haystack.indexOf(needle) : -1;
+  // 用与 MATCH 一致的清洗产物定位命中词：query 里的引号/星号被剔除后，
+  // 原词往往并不出现在正文里，拿它去 indexOf 只会得到 -1，
+  // 摘要退化成「从头截一段」且前端无法高亮。
+  const needles = queryTerms(query)
+    .map((term) => term.toLowerCase())
+    .filter((term) => term.length > 0);
+  let offset = -1;
+  let needle = '';
+  for (const candidate of needles) {
+    const found = haystack.indexOf(candidate);
+    if (found >= 0) {
+      offset = found;
+      needle = candidate;
+      break;
+    }
+  }
+  if (offset < 0 && needles.length > 0) needle = needles[0]!;
 
   if (offset < 0) {
     return normalized.slice(0, maxLength) + (normalized.length > maxLength ? '…' : '');
   }
-  const half = Math.floor((maxLength - needle.length) / 2);
+  // 命中词本身比窗口还长时 half 会变负，截断反而把命中词切掉。
+  const half = Math.max(0, Math.floor((maxLength - needle.length) / 2));
   const start = Math.max(0, offset - half);
   const end = Math.min(normalized.length, offset + needle.length + half);
   const prefix = start > 0 ? '…' : '';

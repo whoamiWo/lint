@@ -199,6 +199,38 @@ export async function buildPlan(options: BuildPlanOptions): Promise<CompilePlan>
     byPageKey.set(item.mapping.pageKey, list);
   }
 
+  // 大小写碰撞（与 pageKey 完全相同不同）：Windows / macOS 默认不敏感，
+  // `Foo.md` 与 `foo.md` 是同一个文件。两个页面依次写入会静默覆盖，
+  // 且 repairIndex 只会重建磁盘上实际存在的那个名字，另一个变成孤儿。
+  // 处理：保留排序靠前的一个，其余来源标为 skipped（可预测、不丢内容也不覆盖）。
+  const caseGroups = new Map<string, string[]>();
+  for (const pageKey of byPageKey.keys()) {
+    const folded = pageKey.toLowerCase();
+    const list = caseGroups.get(folded) ?? [];
+    list.push(pageKey);
+    caseGroups.set(folded, list);
+  }
+  const collidedKeys = new Set<string>();
+  for (const [, keys] of caseGroups) {
+    if (keys.length < 2) continue;
+    const sorted = [...keys].sort();
+    const kept = sorted[0]!;
+    const dropped = sorted.slice(1);
+    for (const key of dropped) {
+      collidedKeys.add(key);
+      const members = byPageKey.get(key) ?? [];
+      for (const member of members) {
+        if (!changedPaths.has(member.path)) continue;
+        skipped.push({ path: member.path, reason: 'page_key_collision' });
+      }
+    }
+    warnings.push(
+      `页面标识 ${[...dropped, kept].join('、')} 只差大小写，在 Windows/macOS 上会写到同一个文件；` +
+        `本次只生成「${kept}」，其余来源已跳过。请改用不同的大小写或不同的 wiki_page。`,
+    );
+  }
+  for (const key of collidedKeys) byPageKey.delete(key);
+
   // directory 策略下 pageKey 完全由文件名派生：两个不同来源落到同一 key
   // 必然是碰撞（大小写归并、特殊字符归一、超长截断），它们会被静默合并进同一页面。
   // frontmatter / explicit 策略下同 key 是用户显式意图，不告警。
@@ -276,8 +308,8 @@ export async function buildPlan(options: BuildPlanOptions): Promise<CompilePlan>
     for (const { member, extraction } of extractions) {
       const acceptedClaims = acceptedForSource(member.path);
       if (acceptedClaims.length === 0) continue;
-      const existing = new Set(extraction.entries.map((entry) => `${member.path}:${entry.line}:${entry.text}`));
-      const extra = acceptedClaims.filter((claim) => !existing.has(`${claim.sourcePath}:${claim.startLine}:${claim.text}`));
+      const existing = new Set(extraction.entries.map((entry) => `${member.path}:${entry.text}`));
+      const extra = acceptedClaims.filter((claim) => !existing.has(`${claim.sourcePath}:${claim.text}`));
       if (extra.length === 0) continue;
       appended.push(extra.map((claim) => renderAcceptedClaim(claim)).join(''));
       for (const claim of extra) {

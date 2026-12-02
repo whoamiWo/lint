@@ -1,5 +1,7 @@
 import { extractLinks } from '../markdown/links.js';
 import { parseBlocks } from '../markdown/block.js';
+import { splitLines } from '../markdown/lines.js';
+import { parseSourceAnnotation } from '../markdown/source-ref.js';
 import { LINT_RULES, type LintRuleId, type LintSeverity } from './rules.js';
 import { fingerprintIssue, legacyFingerprintIssue } from './fingerprint.js';
 
@@ -54,7 +56,7 @@ function lineAtOffset(text: string, offset: number): number {
 function isEmptyOutsideGeneratedBlocks(pageText: string, spans: ReturnType<typeof parseBlocks>['blocks']): boolean {
   // 按行号剔除自动区块（含标记行），而不是手工累加字符偏移：
   // 后者对 CRLF/混合行尾会算错，导致空页判断漂移。
-  const lines = pageText.split(/\r?\n/);
+  const lines = splitLines(pageText);
   const generated = new Set<number>();
   for (const span of spans) {
     for (let line = span.startLine; line <= span.endLine; line += 1) generated.add(line);
@@ -147,10 +149,10 @@ export function runLintOnPage(input: LintPageInput): LintIssueDraft[] {
     }
     if (block.key !== 'entries') continue;
 
-    const rows = content.split(/\r?\n/);
+    const rows = splitLines(content);
     let offset = block.contentStart;
     for (const row of rows) {
-      if (/^\s*[-*]\s+/.test(row) && !/来源：`[^`]+:\d+`/.test(row)) {
+      if (/^\s*[-*+]\s+/.test(row) && !parseSourceAnnotation(row)) {
         issues.push(makeIssue('SOURCE_MISSING', {
           pageKey: input.pageKey,
           blockKey: block.key,

@@ -41,6 +41,10 @@ export function sha256(content: Buffer | string): string {
   return createHash('sha256').update(content).digest('hex');
 }
 
+function isMissingDirectory(error: unknown): boolean {
+  return typeof error === 'object' && error !== null && 'code' in error && error.code === 'ENOENT';
+}
+
 /**
  * 递归扫描 Markdown，按相对路径排序返回，保证结果稳定。
  * 内容哈希是唯一变更判定依据；mtime 仅作参考字段。
@@ -50,7 +54,15 @@ export async function scanMarkdown(root: string, options: ScanOptions = {}): Pro
   const results: ScannedFile[] = [];
 
   async function walk(directory: string): Promise<void> {
-    const entries = await readdir(directory, { withFileTypes: true });
+    let entries;
+    try {
+      entries = await readdir(directory, { withFileTypes: true });
+    } catch (error) {
+      // 根目录尚不存在（例如干净的首次 preview：还没生成任何页面）不是错误，
+      // 扫描结果就是空集；子目录在遍历中消失同理（外部删除）。
+      if (isMissingDirectory(error)) return;
+      throw error;
+    }
     for (const entry of entries) {
       const absolute = join(directory, entry.name);
       const relativePath = toPosix(relative(root, absolute));
