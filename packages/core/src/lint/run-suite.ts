@@ -9,6 +9,7 @@ import { computeStoredConflicts } from '../claims/conflicts-db.js';
 import { foldClaimDecisions } from '../adjudication/claims.js';
 import type { PlanPage } from '../plan/types.js';
 import type { NewLintIssue, StorePort } from '../ports/store.js';
+import { LintWikiError } from '../errors/codes.js';
 
 export interface RunLintSuiteOptions {
   config: LintWikiConfig;
@@ -48,8 +49,12 @@ function planConflictDrafts(page: PlanPage | undefined, pageText: string): LintI
 async function readAdjudications(baseDir: string) {
   try {
     return parseAdjudications(await readFile(join(baseDir, '.lintwiki', 'adjudications.jsonl'), 'utf8'));
-  } catch {
-    return [];
+  } catch (error) {
+    if (typeof error === 'object' && error !== null && 'code' in error && error.code === 'ENOENT') return [];
+    throw new LintWikiError('DB_ERROR', {
+      detailMessage: '无法读取裁决历史，请检查 .lintwiki/adjudications.jsonl 的类型与权限。',
+      cause: error,
+    });
   }
 }
 
