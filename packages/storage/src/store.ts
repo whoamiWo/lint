@@ -155,6 +155,16 @@ export class SqliteStore implements StorePort {
       this.#db.execSync('BEGIN');
       try {
         for (const sql of migration.sql) this.#db.execSync(sql);
+        if (migration.version === 6) {
+          // FTS 是派生索引：升级不能把已有页面留在表外，必须直接可搜。
+          const pages = this.#db.allSync<Row>('SELECT page_key FROM pages ORDER BY page_key');
+          for (const page of pages) {
+            this.#db.runSync(
+              'INSERT INTO page_fts(page_key, body, raw) VALUES (?, ?, ?)',
+              [String(page.page_key), spaceCjk(String(page.page_key)), String(page.page_key)],
+            );
+          }
+        }
         this.#db.runSync(
           "INSERT INTO meta(key, value) VALUES ('schema_version', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
           [String(migration.version)],

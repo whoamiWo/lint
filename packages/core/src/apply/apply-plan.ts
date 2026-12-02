@@ -12,6 +12,17 @@ import { computeInputsHash } from '../plan/build-plan.js';
 import type { StorePort } from '../ports/store.js';
 import { createJournal, markCompleted, markFailed, markFileWritten } from '../recovery/journal.js';
 import { repairIndex } from '../recovery/repair-index.js';
+import { isRealPathWithin } from '../fs/path-guard.js';
+
+function safePagePath(wikiDir: string, page: PlanPage): string {
+  const target = join(wikiDir, page.pagePath);
+  if (page.pagePath !== `${page.pageKey}.md` || !isRealPathWithin(wikiDir, target)) {
+    throw new LintWikiError('PLAN_STALE', {
+      details: { planPage: page.pageKey, reason: '页面路径不是合法、受控的 Wiki 页面路径。' },
+    });
+  }
+  return target;
+}
 
 export interface ApplyPlanOptions {
   config: LintWikiConfig;
@@ -149,7 +160,7 @@ async function runApplyPlan(input: RunApplyPlanInput): Promise<ApplyPlanResult> 
   const pageDrift: string[] = [];
   for (const page of plan.pages) {
     if (page.action === 'source_removed') continue;
-    const current = await readIfExists(join(wikiDir, page.pagePath));
+    const current = await readIfExists(safePagePath(wikiDir, page));
     const currentHash = current === undefined ? null : sha256(current);
     if (currentHash !== page.pageHashBefore) pageDrift.push(page.pagePath);
   }
@@ -186,7 +197,7 @@ async function runApplyPlan(input: RunApplyPlanInput): Promise<ApplyPlanResult> 
       if (!pageNeedsWrite(page)) continue;
       if (page.nextPageText === null) continue;
 
-      await writeFileAtomic(join(wikiDir, page.pagePath), page.nextPageText);
+      await writeFileAtomic(safePagePath(wikiDir, page), page.nextPageText);
       writtenFiles.push(page.pagePath);
       if (writablePages.length > 0) await markFileWritten(baseDir, journalRunId, page.pagePath);
     }

@@ -5,6 +5,7 @@ import type { LintWikiConfig } from '../config/schema.js';
 import { parseBlocks } from '../markdown/block.js';
 import { parseFrontmatter } from '../markdown/frontmatter.js';
 import { extractLinks } from '../markdown/links.js';
+import { LintWikiError } from '../errors/codes.js';
 import { scanMarkdown, sha256 } from '../markdown/scan.js';
 import { resolvePageKey } from '../mapping/page-key.js';
 import { renderEntries, renderPageSkeleton, renderSummary } from '../page/render.js';
@@ -111,7 +112,9 @@ export async function buildPlan(options: BuildPlanOptions): Promise<CompilePlan>
 
   const unsupportedBlock = config.blockKeys.find((key) => BLOCK_SUPPORT[key] === undefined);
   if (unsupportedBlock) {
-    throw new Error(`暂不支持的区块 key：${unsupportedBlock}（S2 仅支持 summary 与 entries）。`);
+    throw new LintWikiError('CONFIG_INVALID', {
+      details: { blockKeys: config.blockKeys, supported: ['summary', 'entries'] },
+    });
   }
 
   const scanned = await scanMarkdown(sourcesDir, { ignore: config.ignore });
@@ -534,7 +537,13 @@ async function readClaimDecisionsSafe(baseDir: string) {
   try {
     const content = await readFile(join(baseDir, '.lintwiki', 'adjudications.jsonl'), 'utf8');
     return readClaimDecisions(content);
-  } catch {
-    return { accepted: [], rejectedKeys: new Set<string>() };
+  } catch (error) {
+    if (typeof error === 'object' && error !== null && 'code' in error && error.code === 'ENOENT') {
+      return { accepted: [], rejectedKeys: new Set<string>() };
+    }
+    throw new LintWikiError('DB_ERROR', {
+      detailMessage: '无法读取裁决历史，请检查 .lintwiki/adjudications.jsonl 的类型与权限。',
+      cause: error,
+    });
   }
 }
