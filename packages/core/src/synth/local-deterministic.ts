@@ -57,6 +57,7 @@ export function extractEntries(
   let truncated = false;
   let insideFence = false;
   let fenceChar = '';
+  let fenceLength = 0;
   let inSection = false;
   let indentedCode = false;
   let previousBlank = true;
@@ -72,8 +73,12 @@ export function extractEntries(
       if (!insideFence) {
         insideFence = true;
         fenceChar = marker[0] ?? '`';
-      } else if (marker[0] === fenceChar) {
+        fenceLength = marker.length;
+      } else if (marker[0] === fenceChar && marker.length >= fenceLength && /^\s*`+\s*$|^\s*~+\s*$/.test(line)) {
+        // CommonMark：关闭围栏至少与开启等长，且关闭行不能带 info string。
+        // 四反引号里的三反引号示例不是关闭，否则示例条目会被写进 Wiki。
         insideFence = false;
+        fenceLength = 0;
       }
       continue;
     }

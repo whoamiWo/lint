@@ -10,7 +10,7 @@ import { IssueList, type IssueView } from './components/IssueList';
 import { PageDetail, type PageView } from './components/PageDetail';
 import { PlanReview, type PlanView } from './components/PlanReview';
 import { StatusBar, type StatusSummary } from './components/StatusBar';
-import { loadOverview } from './overview';
+import { loadOverview, overviewNotice } from './overview';
 import { applyOutcomeNotice } from './plan-view';
 import { describeFailure } from './error-phase';
 
@@ -50,7 +50,7 @@ export function App() {
     setPhase({ kind: 'error', ...describeFailure(error) });
   }, []);
 
-  const refresh = useCallback(async () => {
+  const refresh = useCallback(async (operationNotice: string | null = null) => {
     // 初始化向导阶段只拉 status：其余接口处于未初始化拒绝态，
     // 并行拉取会让整批失败，连「需要初始化」这个事实一起丢掉。
     const bundle = await loadOverview(api);
@@ -67,11 +67,7 @@ export function App() {
     setConflicts(bundle.conflicts as ConflictView[]);
     setRecovery(bundle.recovery as unknown as RecoveryReportView[]);
     // 单个区块拉取失败时只提示那一块，其他区块照常展示。
-    setNotice(
-      bundle.sectionErrors.length > 0
-        ? `以下内容暂时无法加载：${bundle.sectionErrors.join('、')}。请稍后刷新，或运行 doctor 检查索引。`
-        : null,
-    );
+    setNotice(overviewNotice(bundle.sectionErrors, operationNotice));
   }, [api]);
 
   useEffect(() => {
@@ -99,8 +95,7 @@ export function App() {
   async function applyPlan(planId: string) {
     const result = (await api.apply(planId)) as Parameters<typeof applyOutcomeNotice>[0];
     setPlan(null);
-    setNotice(applyOutcomeNotice(result));
-    await refresh();
+    await refresh(applyOutcomeNotice(result));
   }
 
   async function initialize(payload: SetupPayload) {

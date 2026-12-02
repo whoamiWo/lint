@@ -32,8 +32,12 @@ function adjudicationPath(root: string): string {
 async function readDecisions(root: string) {
   try {
     return parseAdjudications(await readFile(adjudicationPath(root), 'utf8'));
-  } catch {
-    return [];
+  } catch (error) {
+    if (typeof error === 'object' && error !== null && 'code' in error && error.code === 'ENOENT') return [];
+    throw new LintWikiError('DB_ERROR', {
+      detailMessage: '无法读取裁决历史，请检查 .lintwiki/adjudications.jsonl 的类型与权限。',
+      cause: error,
+    });
   }
 }
 

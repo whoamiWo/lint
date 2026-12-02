@@ -34,6 +34,10 @@ import { openFailed, resolveOpenTarget, openExternally } from './open.js';
 import type { Workspace } from './workspace.js';
 import { initializeWorkspace, refreshWorkspaceState } from './workspace.js';
 
+function isErrno(error: unknown, code: string): boolean {
+  return typeof error === 'object' && error !== null && 'code' in error && error.code === code;
+}
+
 export interface ApiResult {
   status: number;
   body: unknown;
@@ -66,8 +70,14 @@ export function adjudicationPath(workspace: Workspace): string {
 async function readAdjudications(workspace: Workspace) {
   try {
     return parseAdjudications(await readFile(adjudicationPath(workspace), 'utf8'));
-  } catch {
-    return [];
+  } catch (error) {
+    // 只有不存在才等价于没有历史。权限/目录/IO 错误若吞成 []，
+    // 已驳回结论会重新出现，随后一次新裁决还会让人误以为历史仍完整。
+    if (isErrno(error, 'ENOENT')) return [];
+    throw new LintWikiError('DB_ERROR', {
+      detailMessage: '无法读取裁决历史，请检查 .lintwiki/adjudications.jsonl 的类型与权限；本次没有改写任何裁决。',
+      cause: error,
+    });
   }
 }
 

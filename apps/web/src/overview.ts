@@ -2,6 +2,13 @@ import type { createApi } from './api';
 
 type Api = ReturnType<typeof createApi>;
 
+export function overviewNotice(sectionErrors: readonly string[], operationNotice: string | null): string | null {
+  const section = sectionErrors.length > 0
+    ? `以下内容暂时无法加载：${sectionErrors.join('、')}。请稍后刷新，或运行 doctor 检查索引。`
+    : null;
+  return [operationNotice, section].filter((part): part is string => part !== null).join('\n') || null;
+}
+
 export interface OverviewBundle {
   status: Record<string, unknown>;
   needsInit: boolean;
