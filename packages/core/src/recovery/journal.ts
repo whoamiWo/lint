@@ -78,7 +78,11 @@ export async function loadJournal(root: string, runId: string): Promise<Recovery
     return JSON.parse(await readFile(target, 'utf8')) as RecoveryJournal;
   } catch (error) {
     if (typeof error === 'object' && error !== null && 'code' in error && error.code === 'ENOENT') return undefined;
-    return undefined;
+    throw new LintWikiError('DB_ERROR', {
+      detailMessage: '恢复记录损坏或不可读，请检查 .lintwiki/recovery 下对应的 JSON 文件。',
+      cause: error,
+      details: { runId },
+    });
   }
 }
 

@@ -147,7 +147,7 @@ export async function handleApi(
   }
   if (method === 'GET' && path === '/api/runs') return listRuns(workspace);
   if (method === 'GET' && path === '/api/claims') return listClaims(workspace);
-  if (method === 'POST' && path.endsWith('/claims/adjudicate')) {
+  if (method === 'POST' && path === '/api/claims/adjudicate') {
     return adjudicateClaim(workspace, request.body);
   }
   if (method === 'GET' && path === '/api/search') {

@@ -71,7 +71,17 @@ export function createRequestHandler(options: RequestHandlerOptions) {
     request: import('node:http').IncomingMessage,
     response: import('node:http').ServerResponse,
   ): Promise<void> => {
-    const url = new URL(request.url ?? '/', 'http://127.0.0.1');
+    let url: URL;
+    try {
+      url = new URL(request.url ?? '/', 'http://127.0.0.1');
+    } catch {
+      json(response, ERROR_HTTP_STATUS.CONFIG_INVALID, {
+        code: 'CONFIG_INVALID',
+        message: '请求地址不是合法的 URL。',
+        hint: '请从 LintWiki 启动时给出的地址重新打开界面。',
+      });
+      return;
+    }
 
     // 静态壳免 token：浏览器首次访问无法带 header；数据接口仍逐个校验。
     // 静态分支同样必须包在错误边界内：它免 token，任何未处理异常都会带走进程。

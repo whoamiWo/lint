@@ -71,6 +71,16 @@ export async function inspectRecovery(root: string, options: InspectRecoveryOpti
     };
   }
   const journal = outcome.journal;
+  if (journal.runId !== options.runId) {
+    const tempFiles = await findTempFiles(root, wikiDir);
+    return {
+      runId: options.runId,
+      status: 'corrupt-journal',
+      files: [],
+      tempFiles,
+      blockers: ['恢复记录的文件名与内容标识不一致，请检查对应 JSON 文件后重试。'],
+    };
+  }
   if (journal.status === 'completed' || journal.status === 'recovered') {
     return { runId: journal.runId, planId: journal.planId, status: 'completed', files: [], tempFiles: [], blockers: [] };
   }
