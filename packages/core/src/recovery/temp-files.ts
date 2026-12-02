@@ -6,8 +6,8 @@ import { join, resolve } from 'node:path';
 const TEMP_MARKER = '.lintwiki-tmp-';
 
 /** 递归列出 wiki 目录下的临时文件（绝对路径）。 */
-export async function findTempFiles(root: string): Promise<string[]> {
-  const wikiRoot = resolve(root, 'wiki');
+export async function findTempFiles(root: string, wikiDir?: string): Promise<string[]> {
+  const wikiRoot = wikiDir ?? resolve(root, 'wiki');
   const result: string[] = [];
 
   async function walk(directory: string): Promise<void> {
@@ -37,8 +37,8 @@ export async function findTempFiles(root: string): Promise<string[]> {
  * wiki 目录里（例如用 Obsidian 打开时看到一堆垃圾文件），而且会让恢复流程
  * 一直判定为不安全，恢复功能永久不可用。
  */
-export async function cleanupTempFiles(root: string): Promise<number> {
-  const files = await findTempFiles(root);
+export async function cleanupTempFiles(root: string, wikiDir?: string): Promise<number> {
+  const files = await findTempFiles(root, wikiDir);
   let removed = 0;
   for (const file of files) {
     try {

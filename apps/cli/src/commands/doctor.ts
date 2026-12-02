@@ -1,9 +1,10 @@
 import { inspectRecovery } from '@lintwiki/core/recovery/inspect';
-import { markRecovered } from '@lintwiki/core/recovery/journal';
+import { listJournalFiles, markCompleted, markRecovered } from '@lintwiki/core/recovery/journal';
 import { repairIndex } from '@lintwiki/core/recovery/repair-index';
 import { runLintSuite } from '@lintwiki/core/lint/run-suite';
 import { loadConfigFromWorkspace } from './preview.js';
 import { openWorkspace } from '@lintwiki/server/workspace';
+import { resolve } from 'node:path';
 
 export interface DoctorOptions {
   cwd: string;
@@ -29,11 +30,32 @@ export async function runDoctorCommand(options: DoctorOptions): Promise<number> 
     }
 
     if (!options.runId) {
-      options.out('没有发现待恢复记录。\n');
+      // 不带 --run 时列出所有未收口的记录，不能再无条件说「没有发现」。
+      const journals = await listJournalFiles(options.cwd);
+      const pending = journals.filter(
+        (journal) => journal.status === 'writing' || journal.status === 'indexed' || journal.status === 'failed_recoverable',
+      );
+      if (options.json) {
+        options.out(`${JSON.stringify({ pending }, null, 2)}\n`);
+        return 0;
+      }
+      if (pending.length === 0) {
+        options.out('没有发现待恢复记录。\n');
+        return 0;
+      }
+      options.out('发现以下未收口的运行记录：\n');
+      for (const journal of pending) {
+        options.out(`- ${journal.runId}: ${journal.status}（${journal.startedAt}，${journal.files.length} 个文件）\n`);
+      }
+      options.out('用 lintwiki doctor --run <id> 查看详情。\n');
+      // 列举是诊断输出，保持退出码 0；需要按结果门禁时看 --json。
       return 0;
     }
 
-    const report = await inspectRecovery(options.cwd, { runId: options.runId });
+    const report = await inspectRecovery(options.cwd, {
+      runId: options.runId,
+      wikiDir: resolve(options.cwd, config.wiki),
+    });
 
     if (options.json && !options.recover && !options.markCompleted) {
       options.out(`${JSON.stringify(report, null, 2)}\n`);
@@ -49,6 +71,18 @@ export async function runDoctorCommand(options: DoctorOptions): Promise<number> 
       return report.status === 'failed_unsafe' ? 1 : 0;
     }
 
+    if (options.markCompleted) {
+      // 标记完成只改 journal，不该被「可自动恢复」门禁挡住：
+      // not_applied / failed_unsafe 恰恰是用户最需要人工收口的场景。
+      if (report.status === 'completed') {
+        options.out('该记录已经是完成状态。\n');
+        return 0;
+      }
+      await markCompleted(options.cwd, report.runId);
+      options.out(`已标记完成：${report.runId}（未修改任何文件）\n`);
+      return 0;
+    }
+
     if (report.status === 'completed') {
       options.out('该记录已经是完成状态，无需恢复。\n');
       return 0;
@@ -60,15 +94,9 @@ export async function runDoctorCommand(options: DoctorOptions): Promise<number> 
       return 2;
     }
 
-    if (options.markCompleted) {
-      await markRecovered(options.cwd, report.runId);
-      options.out(`已收口记录：${report.runId}（未修改 Markdown）\n`);
-      return 0;
-    }
-
     // 安全恢复：先把写写中断留下的临时文件清掉，再依据磁盘 Markdown 重建派生索引，最后重跑 L0。
     const { cleanupTempFiles } = await import('@lintwiki/core/recovery/temp-files');
-    const removedTempFiles = await cleanupTempFiles(options.cwd);
+    const removedTempFiles = await cleanupTempFiles(options.cwd, resolve(options.cwd, config.wiki));
     const repaired = await repairIndex({ config, store: workspace.store, baseDir: options.cwd });
     const lint = await runLintSuite({ config, store: workspace.store, baseDir: options.cwd });
     await markRecovered(options.cwd, report.runId);

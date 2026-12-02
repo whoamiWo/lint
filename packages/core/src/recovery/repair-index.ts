@@ -111,7 +111,9 @@ export async function repairIndex(options: {
           const match = /^\s*[-*]\s+(.+?)（来源：`([^`]+):(\d+)`(?: · 已接受)?）\s*$/.exec(row);
           if (!match?.[1] || !match[2] || !match[3]) continue;
           const text = match[1];
-          const sourcePath = match[2];
+          // renderEntries 会把来源路径里的 ] 与 | 转义成 \] 、\| 写进页面；
+          // claimKey 用的是原始路径，重建时必须反转义，否则两侧哈希漂移。
+          const sourcePath = (match[2] ?? '').replaceAll('\\]', ']').replaceAll('\\|', '|');
           const line = Number(match[3]);
           const claimKey = sha256(`${pageKey}\\0entries\\0${sourcePath}\\0${line}\\0${text}`);
           const previous = existingClaims.get(claimKey);

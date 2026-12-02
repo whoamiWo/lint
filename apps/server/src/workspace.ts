@@ -155,10 +155,22 @@ export async function initializeWorkspace(workspace: Workspace, options: InitOpt
     return { ok: false, reason: '配置校验失败，请检查目录名。' };
   }
 
-  await mkdir(sourcesDir, { recursive: true });
-  await mkdir(wikiDir, { recursive: true });
-  await mkdir(join(workspace.root, '.lintwiki'), { recursive: true });
-  await writeFile(configPathOf(workspace.root), `${JSON.stringify(config, null, 2)}\n`, 'utf8');
+  try {
+    await mkdir(sourcesDir, { recursive: true });
+    await mkdir(wikiDir, { recursive: true });
+    await mkdir(join(workspace.root, '.lintwiki'), { recursive: true });
+    await writeFile(configPathOf(workspace.root), `${JSON.stringify(config, null, 2)}\n`, 'utf8');
+  } catch (error) {
+    // 同名文件/权限不足等 fs 错误不能让接口直接 500，要能落到用户可读的 400。
+    const code = typeof error === 'object' && error !== null && 'code' in error ? String(error.code) : '';
+    return {
+      ok: false,
+      reason:
+        code === 'EEXIST' || code === 'ENOTDIR'
+          ? '目录名与已有文件冲突，请换一个目录名或先手动处理。'
+          : '无法创建工作区目录，请检查路径与权限。',
+    };
+  }
 
   await reloadWorkspace(workspace);
   return { ok: true, config };

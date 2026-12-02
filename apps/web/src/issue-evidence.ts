@@ -25,5 +25,8 @@ export function visibleEvidence(issue: { ruleId: string; evidence: string }): Ev
   if (!USER_FACING_EVIDENCE.has(issue.ruleId)) return undefined;
   const text = issue.evidence.trim();
   if (text.length === 0) return undefined;
+  // 少数规则的 evidence 是内部指纹（unknown_baseline:block:none、conflict:block:hash），
+  // ruleId 在可读白名单里不代表 evidence 可读——按形态兜底隐藏。
+  if (/^(?:unknown_baseline|conflict):/.test(text)) return undefined;
   return { text };
 }

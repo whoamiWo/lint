@@ -50,7 +50,11 @@ export function extractLinks(markdown: string): ExtractedLink[] {
       for (const match of node.value.matchAll(matcher)) {
         const rawTarget = match[1]?.trim();
         if (!rawTarget) continue;
-        result.push({ kind: 'wiki', target: normalizeLinkTarget(rawTarget), line: lineAt(node.position?.start?.line ?? 1, node.value, match.index ?? 0) });
+        const normalized = normalizeLinkTarget(rawTarget);
+        // 归一化后为空（例如盘符绝对路径）表示「无法解析为 Wiki 内链接」，
+        // 不能 push：引擎会把空 target 判成不存在，页面被误报断链。
+        if (normalized.length === 0) continue;
+        result.push({ kind: 'wiki', target: normalized, line: lineAt(node.position?.start?.line ?? 1, node.value, match.index ?? 0) });
       }
       return;
     }

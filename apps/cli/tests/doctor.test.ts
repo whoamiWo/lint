@@ -104,6 +104,45 @@ describe('doctor 命令', () => {
     expect((await loadJournal(root, 'run-3'))?.status).toBe('failed_recoverable');
   });
 
+  it('不带 --run 时列出实际存在的待恢复记录，而不是笼统说没有', async () => {
+    // 回归：doctor 不带 --run 时无条件输出「没有发现待恢复记录」并返回 0，
+    // 中断的 apply 永远无人发现；listJournalFiles 导出后零调用。
+    const root = await workspace();
+    await writeFile(join(root, 'wiki', 'a.md'), 'content\n');
+    await createJournal(root, {
+      runId: 'run-listed', planId: 'p1', startedAt: '2026-01-01T00:00:00.000Z',
+      files: [{ path: 'a.md', beforeHash: null, afterHash: sha256('content\n') }],
+    });
+    await markFailed(root, 'run-listed', '索引失败');
+
+    const output = capture();
+    const code = await runAsync(['doctor'], output.io, root);
+
+    expect(code).toBe(0);
+    expect(output.stdout()).toContain('run-listed');
+    expect(output.stdout()).not.toContain('没有发现待恢复记录');
+  });
+
+  it('--mark-completed 对 not_applied 的记录也能安全收口，并写入 completed', async () => {
+    // 回归：--mark-completed 被放在 status !== 'recoverable' 拒绝之后，
+    // 最需要它的「文件未动」场景反而永远无法收口；且实际调用 markRecovered
+    // 写成 'recovered'，与标志名和 markCompleted 语义不符。
+    const root = await workspace();
+    await writeFile(join(root, 'wiki', 'a.md'), 'old\n');
+    await createJournal(root, {
+      runId: 'run-untouched', planId: 'p1', startedAt: '2026-01-01T00:00:00.000Z',
+      files: [{ path: 'a.md', beforeHash: sha256('old\n'), afterHash: sha256('new\n') }],
+    });
+    await markFailed(root, 'run-untouched', '中断');
+
+    const output = capture();
+    const code = await runAsync(['doctor', '--run', 'run-untouched', '--mark-completed'], output.io, root);
+
+    expect(code).toBe(0);
+    expect((await loadJournal(root, 'run-untouched'))?.status).toBe('completed');
+    expect(await readFile(join(root, 'wiki', 'a.md'), 'utf8')).toBe('old\n');
+  });
+
   it('recover 未指定 runId 时拒绝并提示', async () => {
     const root = await workspace();
     const output = capture();

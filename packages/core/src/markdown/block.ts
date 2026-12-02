@@ -46,6 +46,8 @@ interface OpenBlock {
 
 const START_MARKER = /^\s*<!--\s*wiki:auto:start\b([^>]*)-->\s*$/;
 const END_MARKER = /^\s*<!--\s*wiki:auto:end\b([^>]*)-->\s*$/;
+/** 4 空格或 tab 开头：可能是缩进代码块（需结合前一行是否为空判断）。 */
+const INDENTED_CODE = /^(?: {4}|\t)/;
 const KEY_ATTRIBUTE = /(?:^|\s)key\s*=\s*(?:"([^"]+)"|'([^']+)'|([^\s]+))/;
 const FENCE_OPEN = /^\s*(`{3,}|~{3,})/;
 
@@ -117,12 +119,17 @@ export function parseBlocks(raw: string): ParseBlocksResult {
   const seen = new Set<string>();
   let open: OpenBlock | undefined;
   let fence: { char: '`' | '~'; length: number } | undefined;
+  // Markdown 的缩进代码块：空行后以 4 空格/tab 开头的行是代码，
+  // 里面的伪标记不能当真实区块（否则示例会被覆写，或整页 UNCLOSED）。
+  let indentedCode = false;
+  let previousBlank = true;
 
   for (let index = 0; index < lines.length; index += 1) {
     const line = lines[index];
     if (!line) continue;
     const lineNumber = index + 1;
     const fenceOpen = parseFenceOpen(line.content);
+    const blank = line.content.trim().length === 0;
 
     if (fence) {
       if (closesFence(line.content, fence)) fence = undefined;
@@ -130,8 +137,22 @@ export function parseBlocks(raw: string): ParseBlocksResult {
     }
     if (fenceOpen) {
       fence = fenceOpen;
+      previousBlank = false;
       continue;
     }
+
+    if (indentedCode) {
+      if (blank) continue;
+      if (INDENTED_CODE.test(line.content)) continue;
+      // 非缩进行结束代码块，继续按普通行处理。
+      indentedCode = false;
+    }
+    if (INDENTED_CODE.test(line.content) && !blank && previousBlank) {
+      indentedCode = true;
+      previousBlank = false;
+      continue;
+    }
+    previousBlank = blank;
 
     const startMatch = START_MARKER.exec(line.content);
     const endMatch = END_MARKER.exec(line.content);

@@ -18,6 +18,17 @@ describe('问题列表里的定位信息', () => {
     expect(view?.text).toContain('这条结论没标来源');
   });
 
+  it('运行套件的内部指纹 evidence 不展示', () => {
+    // 回归：run-suite 的 BLOCK_BASELINE_MISSING evidence 是
+    // `unknown_baseline:entries:none` 这类内部指纹，白名单放行后直接
+    // 展示成一行看不懂的英文标识。engine 那条「区块 x 没有已知基线」是可读的，保留。
+    expect(visibleEvidence(issue('BLOCK_BASELINE_MISSING', 'unknown_baseline:entries:none'))).toBeUndefined();
+    expect(visibleEvidence(issue('BLOCK_BASELINE_MISSING', 'conflict:entries:abc123'))).toBeUndefined();
+    expect(visibleEvidence(issue('BLOCK_BASELINE_MISSING', '区块 entries 没有已知基线'))).toEqual({
+      text: '区块 entries 没有已知基线',
+    });
+  });
+
   it('内部标识不展示给用户', () => {
     // CLAIM_LOW_EVIDENCE 的 evidence 是 claimKey:confidence，纯内部噪音。
     expect(visibleEvidence(issue('CLAIM_LOW_EVIDENCE', 'a'.repeat(64) + ':unknown'))).toBeUndefined();

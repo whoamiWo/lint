@@ -20,16 +20,12 @@ export function renderEntries(sourcePath: string, entries: readonly ExtractedEnt
 
 export function renderPageSkeleton(input: { title: string; summary: string; entries: string }): string {
   const title = input.title.replace(/[\r\n]+/g, ' ').trim() || '未命名页面';
-  return [
-    `# ${title}`,
-    '',
-    '<!-- wiki:auto:start key=summary -->',
-    input.summary,
-    '<!-- wiki:auto:end key=summary -->',
-    '',
-    '<!-- wiki:auto:start key=entries -->',
-    input.entries,
-    '<!-- wiki:auto:end key=entries -->',
-    '',
-  ].join('\n');
+  // 与 updateAutoBlocks 的拼接方式保持逐字节一致：区块内容原样嵌在
+  // start/end 行之间，不能再由 join 额外塞一个换行。否则 create 落盘后
+  // 磁盘区块内容 ≠ 计划 nextHash，下一次预览会把没变的区块判成 write。
+  return (
+    `# ${title}\n\n` +
+    `<!-- wiki:auto:start key=summary -->\n${input.summary}<!-- wiki:auto:end key=summary -->\n\n` +
+    `<!-- wiki:auto:start key=entries -->\n${input.entries}<!-- wiki:auto:end key=entries -->\n\n`
+  );
 }

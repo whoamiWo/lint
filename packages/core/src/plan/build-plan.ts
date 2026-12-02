@@ -256,27 +256,39 @@ export async function buildPlan(options: BuildPlanOptions): Promise<CompilePlan>
     };
 
     // 已接受但抽取不到的候选，逐来源补在条目末尾（与单来源逻辑一致）。
+    // 这些条目也要进 claims 数组：apply 阶段 B 会用 replace 写索引，
+    // 只渲染进页面而不入 claims，会被 upsertClaims 从索引里删掉。
     const appended: string[] = [];
+    const appendedClaims: Array<{ text: string; sourcePath: string; startLine: number; endLine: number }> = [];
     for (const { member, extraction } of extractions) {
       const acceptedClaims = acceptedForSource(member.path);
       if (acceptedClaims.length === 0) continue;
       const existing = new Set(extraction.entries.map((entry) => `${member.path}:${entry.line}:${entry.text}`));
-      const extra = acceptedClaims
-        .filter((claim) => !existing.has(`${claim.sourcePath}:${claim.startLine}:${claim.text}`))
-        .map((claim) => renderAcceptedClaim(claim))
-        .join('');
-      if (extra.length > 0) appended.push(extra);
+      const extra = acceptedClaims.filter((claim) => !existing.has(`${claim.sourcePath}:${claim.startLine}:${claim.text}`));
+      if (extra.length === 0) continue;
+      appended.push(extra.map((claim) => renderAcceptedClaim(claim)).join(''));
+      for (const claim of extra) {
+        appendedClaims.push({
+          text: claim.text,
+          sourcePath: claim.sourcePath,
+          startLine: claim.startLine,
+          endLine: claim.endLine,
+        });
+      }
     }
     if (appended.length > 0) nextByKey.entries = `${nextByKey.entries ?? ''}${appended.join('')}`;
 
-    const claims = extractions.flatMap(({ member, extraction }) =>
-      extraction.entries.map((entry) => ({
-        text: entry.text,
-        sourcePath: member.path,
-        startLine: entry.line,
-        endLine: entry.line,
-      })),
-    );
+    const claims = [
+      ...extractions.flatMap(({ member, extraction }) =>
+        extraction.entries.map((entry) => ({
+          text: entry.text,
+          sourcePath: member.path,
+          startLine: entry.line,
+          endLine: entry.line,
+        })),
+      ),
+      ...appendedClaims,
+    ];
     const sourcePaths = members.map((member) => member.path);
     const title = extractions[0]?.extraction.title ?? '未命名页面';
     const pagePath = `${pageKey}.md`;

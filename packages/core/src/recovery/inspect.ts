@@ -35,26 +35,30 @@ export interface RecoveryReport {
 
 export interface InspectRecoveryOptions {
   runId: string;
+  /** Wiki 目录绝对路径；未传时退回 `<root>/wiki`（旧行为）。 */
+  wikiDir?: string;
   /** 注入 hash 便于测试；生产默认读取 wiki 文件并计算 SHA-256。 */
   hashOf?: (relativePath: string) => Promise<string | null> | string | null;
 }
 
-async function defaultHash(root: string, relativePath: string): Promise<string | null> {
-  const target = resolve(root, 'wiki', relativePath);
-  const wikiRoot = resolve(root, 'wiki');
-  if (!isWithinPath(wikiRoot, target) || !existsSync(target)) return null;
+async function defaultHash(wikiDir: string, relativePath: string): Promise<string | null> {
+  const target = resolve(wikiDir, relativePath);
+  if (!isWithinPath(wikiDir, target) || !existsSync(target)) return null;
   const { sha256 } = await import('../markdown/scan.js');
   return sha256(await readFile(target));
 }
 
 export async function inspectRecovery(root: string, options: InspectRecoveryOptions): Promise<RecoveryReport> {
+  // config.wiki 可改名（docs/ 等），硬编码 'wiki' 会让 hash 永远对不上，
+  // 任何恢复都被判 failed_unsafe，临时文件也永远清不掉。
+  const wikiDir = normalize(options.wikiDir ?? resolve(root, 'wiki'));
   const outcome = await readJournal(root, options.runId);
   if (outcome.kind === 'missing') {
     return { runId: options.runId, status: 'missing-journal', files: [], tempFiles: [], blockers: ['找不到这次写入的记录。'] };
   }
   // 记录损坏与记录不存在是两回事：前者还能手工抢救，不能笼统报「找不到」。
   if (outcome.kind === 'corrupt') {
-    const tempFiles = await findTempFiles(root);
+    const tempFiles = await findTempFiles(root, wikiDir);
     return {
       runId: options.runId,
       status: 'corrupt-journal',
@@ -71,13 +75,13 @@ export async function inspectRecovery(root: string, options: InspectRecoveryOpti
     return { runId: journal.runId, planId: journal.planId, status: 'completed', files: [], tempFiles: [], blockers: [] };
   }
 
-  const hashOf = options.hashOf ?? ((path: string) => defaultHash(root, path));
+  const hashOf = options.hashOf ?? ((path: string) => defaultHash(wikiDir, path));
   const files: RecoveryFileReport[] = [];
   const blockers: string[] = [];
 
   for (const file of journal.files) {
-    const target = normalize(resolve(root, 'wiki', file.path));
-    const wikiRoot = normalize(resolve(root, 'wiki'));
+    const target = normalize(resolve(wikiDir, file.path));
+    const wikiRoot = wikiDir;
     if (!isWithinPath(wikiRoot, target) || file.path.includes('..')) {
       files.push({ ...file, currentHash: null, state: 'invalid_path', action: 'manual-intervention' });
       blockers.push(`检测到越界路径：${file.path}`);
@@ -103,7 +107,7 @@ export async function inspectRecovery(root: string, options: InspectRecoveryOpti
 
   // 临时文件不算 blocker：它们是写入中断的残留，可安全自动清理（见 cleanupTempFiles）。
   // 把它们当阻断条件会让一次强杀进程永久废掉恢复功能。
-  const tempFiles = await findTempFiles(root);
+  const tempFiles = await findTempFiles(root, wikiDir);
 
   let status: RecoveryReportStatus = 'recoverable';
   if (blockers.length > 0 || files.some((file) => file.state === 'invalid_path' || file.state === 'missing' || file.state === 'changed')) {

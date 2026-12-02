@@ -69,6 +69,16 @@ async function readAdjudications(workspace: Workspace) {
   }
 }
 
+function safeDecode(value: string): string | undefined {
+  // URL 段里的畸形百分号（%E0、%ZZ 等）会让 decodeURIComponent 抛 URIError，
+  // 落进 handleApi 就是 500 INTERNAL；对用户输入应返回 400。
+  try {
+    return decodeURIComponent(value);
+  } catch {
+    return undefined;
+  }
+}
+
 export async function handleApi(
   workspace: Workspace,
   request: { method: string; path: string; body: unknown; query?: URLSearchParams },
@@ -83,11 +93,6 @@ export async function handleApi(
   if (method === 'GET' && path === '/api/workspace') return workspaceInfo(workspace);
   if (method === 'POST' && path === '/api/workspace/init') return initWorkspace(workspace, request.body);
   if (method === 'POST' && path === '/api/open') return openTarget(workspace, request.body);
-  if (method === 'GET' && path === '/api/recovery') return listRecovery(workspace);
-  if (method === 'POST' && path.startsWith('/api/recovery/') && path.endsWith('/recover')) {
-    const runId = decodeURIComponent(path.slice('/api/recovery/'.length, -'/recover'.length));
-    return recoverRun(workspace, runId);
-  }
 
   // 未初始化时只放行只读概览，其他写/读数据接口明确拒绝。
   // 先校准一次：另一个实例可能刚刚完成了初始化（双击两次启动很常见）。
@@ -97,6 +102,13 @@ export async function handleApi(
   }
 
   if (method === 'GET' && path === '/api/status') return status(workspace);
+  // 恢复接口会删临时文件、改 journal，必须落在 needsInit 门禁之后。
+  if (method === 'GET' && path === '/api/recovery') return listRecovery(workspace);
+  if (method === 'POST' && path.startsWith('/api/recovery/') && path.endsWith('/recover')) {
+    const runId = safeDecode(path.slice('/api/recovery/'.length, -'/recover'.length));
+    if (runId === undefined) return fail('CONFIG_INVALID', { reason: '运行标识包含非法编码。' });
+    return recoverRun(workspace, runId);
+  }
   if (method === 'GET' && path === '/api/issues') return listIssues(workspace);
   if (method === 'GET' && path.startsWith('/api/issues/')) return getIssue(workspace, path.slice('/api/issues/'.length));
   if (method === 'POST' && path.startsWith('/api/issues/') && path.endsWith('/adjudicate')) {
@@ -105,13 +117,20 @@ export async function handleApi(
   }
   if (method === 'GET' && path === '/api/pages') return listPages(workspace);
   if (method === 'GET' && path.startsWith('/api/pages/')) {
-    return getPage(workspace, decodeURIComponent(path.slice('/api/pages/'.length)));
+    const pageKey = safeDecode(path.slice('/api/pages/'.length));
+    if (pageKey === undefined) return fail('CONFIG_INVALID', { reason: '页面标识包含非法编码。' });
+    return getPage(workspace, pageKey);
   }
   if (method === 'POST' && path === '/api/scan') return scan(workspace);
   if (method === 'POST' && path === '/api/preview') return preview(workspace);
-  if (method === 'GET' && path.startsWith('/api/plans/')) return getPlan(workspace, path.slice('/api/plans/'.length));
-  if (method === 'POST' && path.endsWith('/apply')) {
-    const planId = path.slice('/api/plans/'.length, -'/apply'.length);
+  if (method === 'GET' && path.startsWith('/api/plans/')) {
+    const planId = safeDecode(path.slice('/api/plans/'.length));
+    if (planId === undefined) return fail('CONFIG_INVALID', { reason: '计划标识包含非法编码。' });
+    return getPlan(workspace, planId);
+  }
+  if (method === 'POST' && path.startsWith('/api/plans/') && path.endsWith('/apply')) {
+    const planId = safeDecode(path.slice('/api/plans/'.length, -'/apply'.length));
+    if (planId === undefined) return fail('CONFIG_INVALID', { reason: '计划标识包含非法编码。' });
     return apply(workspace, planId, request.body);
   }
   if (method === 'GET' && path === '/api/runs') return listRuns(workspace);
@@ -298,7 +317,12 @@ async function preview(workspace: Workspace): Promise<ApiResult> {
 async function getPlan(workspace: Workspace, planId: string): Promise<ApiResult> {
   const stored = await workspace.store.getPlan(planId);
   if (!stored) return fail('NOT_FOUND', { planId });
-  return ok({ id: stored.id, status: stored.status, createdAt: stored.createdAt, plan: JSON.parse(stored.json) as unknown });
+  // 计划快照可能被手工改坏，裸 JSON.parse 会把 500 INTERNAL 甩给用户。
+  try {
+    return ok({ id: stored.id, status: stored.status, createdAt: stored.createdAt, plan: JSON.parse(stored.json) as unknown });
+  } catch {
+    return fail('DB_ERROR', { planId, reason: '计划快照已损坏。' });
+  }
 }
 
 async function apply(workspace: Workspace, planId: string, body: unknown): Promise<ApiResult> {
@@ -363,8 +387,9 @@ async function listRecovery(workspace: Workspace): Promise<ApiResult> {
   const { inspectRecovery } = await import('@lintwiki/core/recovery/inspect');
   // 按文件名列举：损坏的记录也要出现在列表里，否则用户看不到它、也无法处理。
   const runIds = await listJournalRunIds(workspace.root);
+  const wikiDir = resolve(workspace.root, workspace.config.wiki);
   const reports = [];
-  for (const runId of runIds) reports.push(await inspectRecovery(workspace.root, { runId }));
+  for (const runId of runIds) reports.push(await inspectRecovery(workspace.root, { runId, wikiDir }));
   return ok({ reports });
 }
 
@@ -374,11 +399,15 @@ async function recoverRun(workspace: Workspace, runId: string): Promise<ApiResul
   const { repairIndex } = await import('@lintwiki/core/recovery/repair-index');
   const { runLintSuite } = await import('@lintwiki/core/lint/run-suite');
   const { markRecovered } = await import('@lintwiki/core/recovery/journal');
-  let report = await inspectRecovery(workspace.root, { runId });
-  // 先清理写写中断留下的临时文件：它们不承载已完成内容，删了不影响恢复，
-  // 留着会让用户的 wiki 目录里堆垃圾文件。
-  const removedTempFiles = await cleanupTempFiles(workspace.root);
-  if (removedTempFiles > 0) report = await inspectRecovery(workspace.root, { runId });
+  const wikiDir = resolve(workspace.root, workspace.config.wiki);
+  let report = await inspectRecovery(workspace.root, { runId, wikiDir });
+  // 先判定可恢复，再清理临时文件：另一个实例可能正在用同一目录跑运行，
+  // 对非可恢复（或不存在）的 runId 先行清理会误删正在进行的原子写。
+  if (report.status !== 'recoverable') {
+    return fail('RECOVERY_UNSAFE', { report });
+  }
+  const removedTempFiles = await cleanupTempFiles(workspace.root, wikiDir);
+  if (removedTempFiles > 0) report = await inspectRecovery(workspace.root, { runId, wikiDir });
   if (report.status !== 'recoverable') {
     return fail('RECOVERY_UNSAFE', { report });
   }

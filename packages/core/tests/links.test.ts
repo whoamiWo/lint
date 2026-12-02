@@ -36,6 +36,14 @@ describe('链接提取（remark AST，只读）', () => {
     expect(links).toEqual([{ kind: 'wiki', target: 'real/one', line: 5 }]);
   });
 
+  it('归一化为空的 wikilink 目标不进结果', () => {
+    // 回归：[[C:foo]] 归一化后是空串却仍被 push，引擎判 resolves=false，
+    // 页面被误报「链接指向了不存在的页面」。
+    const links = extractLinks('参见 [[C:foo]]。');
+    expect(links.filter((link) => link.target === '')).toEqual([]);
+    expect(links).toEqual([]);
+  });
+
   it('同一行多个 wikilink 都记录', () => {
     const raw = '[[a]] 和 [[b]] 都指向不同页面';
     expect(extractLinks(raw).map((link) => link.target)).toEqual(['a', 'b']);

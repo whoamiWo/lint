@@ -23,6 +23,22 @@ function quoteExists(content: string, quote: string, startLine: number, endLine:
   return normalizeForComparison(excerpt).includes(normalizeForComparison(quote));
 }
 
+function evidenceKey(claim: { subject: string; predicate: string; object: string }, evidence: { sourcePath: string; startLine: number; endLine: number }): string {
+  return createHash('sha256')
+    .update(`${claim.subject}\0${claim.predicate}\0${claim.object}\0${evidence.sourcePath}:${evidence.startLine}-${evidence.endLine}`)
+    .digest('hex');
+}
+
+/**
+ * 选定与 claimKey 绑定的主证据（持久化时要用同一选择，
+ * 否则落库行号/路径和 key 依据的不是同一条）。
+ */
+export function primaryEvidence<T extends { sourcePath: string; startLine: number; endLine: number }>(
+  claim: { claimKey: string; subject: string; predicate: string; object: string; evidence: T[] },
+): T | undefined {
+  return claim.evidence.find((item) => evidenceKey(claim, item) === claim.claimKey) ?? claim.evidence[0];
+}
+
 export function normalizeClaims(input: {
   claims: unknown[];
   sourcePath: string;
@@ -60,9 +76,7 @@ export function normalizeClaims(input: {
       dropped.push({ reason: 'QUOTE_NOT_FOUND', claim: candidate });
       continue;
     }
-    const claimKey = createHash('sha256')
-      .update(`${value.subject}\0${value.predicate}\0${value.object}\0${evidence.sourcePath}:${evidence.startLine}-${evidence.endLine}`)
-      .digest('hex');
+    const claimKey = evidenceKey(value, evidence);
     claims.push({
       claimKey,
       subject: value.subject,

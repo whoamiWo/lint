@@ -10,7 +10,20 @@
  * 也让断链规则对来源里的链接完全失效。
  */
 export function stripInlineMarkdown(text: string): string {
-  return text.replace(/[*_`]/g, '').trim();
+  // 链接目标与行内代码里的 *_` 是标识符字符，不是强调装饰：
+  // 逐字符剔除会把 [[a_page]] 变成 [[apage]]、URL 的 x_y 变成 xy，
+  // 写进页面即成死链。先把这两类片段保护起来，再剥强调标记。
+  const protectedSegments: string[] = [];
+  const protect = (segment: string): string => {
+    protectedSegments.push(segment);
+    return `\u0000${protectedSegments.length - 1}\u0000`;
+  };
+  const working = text
+    .replace(/\[\[[^\]]+\]\]/g, (match) => protect(match))
+    .replace(/!?\[[^\]]*\]\([^)]*\)/g, (match) => protect(match))
+    .replace(/`[^`]*`/g, (match) => protect(match.slice(1, -1)))
+    .replace(/[*_`]/g, '');
+  return working.replace(/\u0000(\d+)\u0000/g, (_, index: string) => protectedSegments[Number(index)] ?? '').trim();
 }
 
 /**

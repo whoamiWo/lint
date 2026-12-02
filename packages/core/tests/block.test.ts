@@ -55,6 +55,41 @@ describe('Markdown 自动区块契约', () => {
     expect(result.blocks.map((block) => block.key)).toEqual(['real']);
   });
 
+  it('忽略 4 空格缩进代码块内的伪标记', () => {
+    // Markdown 的缩进代码块与 fenced 一样是代码：页面里用缩进示例展示
+    // 标记时，不能被当作真实自动区块（否则会被更新覆写、或因缺 end 整页 skipped）。
+    const raw = [
+      start('summary'),
+      '真内容',
+      end('summary'),
+      '',
+      '下面是示例：',
+      '',
+      `    ${start('fake')}`,
+      '    伪内容',
+      `    ${end('fake')}`,
+    ].join('\n');
+    const result = parseBlocks(raw);
+    expect(result.errors).toEqual([]);
+    expect(result.blocks.map((block) => block.key)).toEqual(['summary']);
+  });
+
+  it('忽略 tab 缩进代码块内的伪标记', () => {
+    const raw = [
+      start('summary'),
+      '真内容',
+      end('summary'),
+      '',
+      '示例：',
+      '',
+      `\t${start('fake')}`,
+      `\t${end('fake')}`,
+    ].join('\n');
+    const result = parseBlocks(raw);
+    expect(result.errors).toEqual([]);
+    expect(result.blocks.map((block) => block.key)).toEqual(['summary']);
+  });
+
   it('忽略 tilde fenced code block 内的伪标记', () => {
     const raw = ['~~~md', start('fake'), end('fake'), '~~~', start('real'), end('real')].join('\n');
     expect(parseBlocks(raw).blocks.map((block) => block.key)).toEqual(['real']);

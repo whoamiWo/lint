@@ -1,6 +1,7 @@
 import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
+import { LintWikiError } from '../errors/codes.js';
 
 export type JournalStatus = 'writing' | 'indexed' | 'completed' | 'failed_recoverable' | 'recovered';
 export type FileWriteStatus = 'pending' | 'written' | 'failed';
@@ -35,6 +36,14 @@ function recoveryDir(root: string): string {
 }
 
 export function journalPath(root: string, runId: string): string {
+  // runId 来自 URL 段/CLI 参数，直接拼文件名会被 '..%2F..%2F..%2Fconfig'
+  // 之类的输入穿越到 .lintwiki/recovery 之外，读写任意 *.json。
+  // runId 只允许单段安全字符；用'..'额外兜底。
+  if (!/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(runId) || runId.includes('..')) {
+    throw new LintWikiError('CONFIG_INVALID', {
+      details: { runId, reason: 'runId 只能是字母、数字、下划线、点和短横线。' },
+    });
+  }
   return join(recoveryDir(root), `run-${runId}.json`);
 }
 
@@ -63,8 +72,10 @@ export async function createJournal(root: string, input: CreateJournalInput): Pr
 }
 
 export async function loadJournal(root: string, runId: string): Promise<RecoveryJournal | undefined> {
+  // 路径校验在 try 之外：非法 runId 不是「记录不存在」。
+  const target = journalPath(root, runId);
   try {
-    return JSON.parse(await readFile(journalPath(root, runId), 'utf8')) as RecoveryJournal;
+    return JSON.parse(await readFile(target, 'utf8')) as RecoveryJournal;
   } catch (error) {
     if (typeof error === 'object' && error !== null && 'code' in error && error.code === 'ENOENT') return undefined;
     return undefined;
@@ -139,9 +150,11 @@ export type JournalReadOutcome =
  * 但损坏的 journal 是可以手工抢救的，诊断必须说清楚。
  */
 export async function readJournal(root: string, runId: string): Promise<JournalReadOutcome> {
+  // 路径校验在 try 之外：非法 runId 的报错不能被当成「记录损坏」吞掉。
+  const target = journalPath(root, runId);
   let raw: string;
   try {
-    raw = await readFile(journalPath(root, runId), 'utf8');
+    raw = await readFile(target, 'utf8');
   } catch (error) {
     if (typeof error === 'object' && error !== null && 'code' in error && error.code === 'ENOENT') {
       return { kind: 'missing' };

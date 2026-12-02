@@ -1,4 +1,5 @@
 import type { Claim, NormalizedClaims } from './types.js';
+import { primaryEvidence } from './normalize.js';
 import type { BlockProvenanceRecord, ClaimRecord, StorePort } from '../ports/store.js';
 import type { ExtractionProvenance, UsageInfo } from '../ports/llm.js';
 import { sha256 } from '../markdown/scan.js';
@@ -15,7 +16,9 @@ export async function persistNormalizedClaims(options: {
   const generatedAt = options.generatedAt ?? new Date().toISOString();
   const claimRecords: ClaimRecord[] = [];
   for (const claim of options.claims.claims) {
-    const evidence = claim.evidence[0];
+    // claimKey 绑定的可能是证据数组中的任一条（见 normalize.ts），
+    // 落库必须选同一条，否则行号/路径与 key 对不上。
+    const evidence = primaryEvidence(claim);
     if (!evidence) continue;
     claimRecords.push({
       claimKey: claim.claimKey,

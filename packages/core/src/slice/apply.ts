@@ -106,6 +106,14 @@ export async function applySlice(options: ApplySliceOptions): Promise<ApplySlice
     const scanned = await scanMarkdown(sourcesDir, { ignore: config.ignore });
     result.scanned = scanned.length;
 
+    // 先按 pageKey 收集全部来源：同一 Wiki 页有多个来源时，必须一次性合并
+    // 渲染再写盘；逐来源处理会让后写的覆盖先写的，且二次运行因页面已被
+    // 改成单来源内容而显示「无变更」（build-plan 早已按同样方式分组）。
+    const groups = new Map<
+      string,
+      Array<{ file: (typeof scanned)[number]; extraction: ReturnType<typeof extractEntries>; changed: boolean }>
+    >();
+
     for (const file of scanned) {
       if (isIgnored(file.path, config.ignore)) continue;
 
@@ -132,13 +140,13 @@ export async function applySlice(options: ApplySliceOptions): Promise<ApplySlice
         continue;
       }
 
-      if (!changed) continue;
-
+      // apply 模式：未变更来源也要读入并参与同页合并渲染（否则合并结果残缺），
+      // 但只有分组内至少一个来源变更时才落盘。
       let raw: string;
       try {
         raw = await readFile(join(sourcesDir, file.path), 'utf8');
       } catch (error) {
-        result.skipped.push({ path: file.path, reason: 'read_error' });
+        if (changed) result.skipped.push({ path: file.path, reason: 'read_error' });
         if (!(error instanceof Error)) throw error;
         continue;
       }
@@ -146,28 +154,40 @@ export async function applySlice(options: ApplySliceOptions): Promise<ApplySlice
       const frontmatter = parseFrontmatter(raw);
       const mapping = resolvePageKey({ relativePath: file.path, frontmatter: frontmatter.data, config });
       if ('failure' in mapping) {
-        result.skipped.push({
-          path: file.path,
-          reason: mapping.failure === 'INVALID_PAGE_KEY' ? 'invalid_page_key' : 'unmapped',
-        });
+        if (changed) {
+          result.skipped.push({
+            path: file.path,
+            reason: mapping.failure === 'INVALID_PAGE_KEY' ? 'invalid_page_key' : 'unmapped',
+          });
+        }
         // 不把 unmapped 来源写成已处理：修复配置后，下次运行必须重新尝试。
+        continue;
+      }
+      if (!isWithinPath(wikiDir, join(wikiDir, `${mapping.pageKey}.md`))) {
+        if (changed) result.skipped.push({ path: file.path, reason: 'invalid_page_key' });
         continue;
       }
 
       const extraction = extractEntries({ relativePath: file.path, raw });
+      const members = groups.get(mapping.pageKey) ?? [];
+      members.push({ file, extraction, changed });
+      groups.set(mapping.pageKey, members);
+    }
+
+    // 按 pageKey 排序处理，保证多来源合并顺序与 pageKey 无关、可复现。
+    const orderedGroups = [...groups.entries()].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+    for (const [pageKey, members] of orderedGroups) {
+      if (!members.some((member) => member.changed)) continue;
+      const ordered = [...members].sort((a, b) =>
+        a.file.path < b.file.path ? -1 : a.file.path > b.file.path ? 1 : 0,
+      );
       const parts = {
-        summary: renderSummary(file.path, extraction.entries.length),
-        entries: renderEntries(file.path, extraction.entries),
+        summary: ordered.map((member) => renderSummary(member.file.path, member.extraction.entries.length)).join(''),
+        entries: ordered.map((member) => renderEntries(member.file.path, member.extraction.entries)).join(''),
       };
 
-      const pageRelative = `${mapping.pageKey}.md`;
+      const pageRelative = `${pageKey}.md`;
       const pageAbsolute = join(wikiDir, pageRelative);
-      const withinWiki = isWithinPath(wikiDir, pageAbsolute);
-
-      if (!withinWiki) {
-        result.skipped.push({ path: file.path, reason: 'invalid_page_key' });
-        continue;
-      }
 
       let current: string | undefined;
       try {
@@ -183,21 +203,25 @@ export async function applySlice(options: ApplySliceOptions): Promise<ApplySlice
       let nextContent: string;
       if (current === undefined) {
         nextContent = renderPageSkeleton({
-          title: extraction.title,
+          title: ordered[0]?.extraction.title ?? '未命名页面',
           summary: parts.summary,
           entries: parts.entries,
         });
-        result.createdPages.push(mapping.pageKey);
+        result.createdPages.push(pageKey);
         result.blocksTouched += config.blockKeys.length;
       } else {
         const parsed = parseBlocks(current);
         if (parsed.errors.length > 0) {
-          result.skipped.push({ path: file.path, reason: 'not_managed' });
+          for (const member of ordered) {
+            if (member.changed) result.skipped.push({ path: member.file.path, reason: 'not_managed' });
+          }
           continue;
         }
         const managed = config.blockKeys.every((key) => parsed.blocks.some((block) => block.key === key));
         if (!managed) {
-          result.skipped.push({ path: file.path, reason: 'not_managed' });
+          for (const member of ordered) {
+            if (member.changed) result.skipped.push({ path: member.file.path, reason: 'not_managed' });
+          }
           continue;
         }
 
@@ -214,33 +238,34 @@ export async function applySlice(options: ApplySliceOptions): Promise<ApplySlice
       if (contentChanged) {
         await writeFileAtomic(pageAbsolute, nextContent);
         result.writtenFiles.push(pageRelative);
-        if (current !== undefined) result.updatedPages.push(mapping.pageKey);
+        if (current !== undefined) result.updatedPages.push(pageKey);
       }
 
       await store.upsertPage({
-        pageKey: mapping.pageKey,
+        pageKey,
         path: pageRelative,
         contentHash: sha256(nextContent),
         updatedAt: clock().toISOString(),
       });
 
+      const parsedNext = parseBlocks(nextContent);
       for (const blockKey of config.blockKeys) {
-        const parsed = parseBlocks(nextContent);
-        const span = parsed.blocks.find((block) => block.key === blockKey);
+        const span = parsedNext.blocks.find((block) => block.key === blockKey);
         if (!span) continue;
         const content = nextContent.slice(span.contentStart, span.contentEnd);
-        await store.upsertBlock({ pageKey: mapping.pageKey, blockKey, contentHash: sha256(content) });
-        if (current !== undefined && nextContent === current) result.blocksTouched += 0;
+        await store.upsertBlock({ pageKey, blockKey, contentHash: sha256(content) });
       }
 
-      await store.upsertSource({
-        path: file.path,
-        contentHash: file.contentHash,
-        size: file.size,
-        mtimeMs: file.mtimeMs,
-        title: extraction.title,
-        pageKey: mapping.pageKey,
-      });
+      for (const member of ordered) {
+        await store.upsertSource({
+          path: member.file.path,
+          contentHash: member.file.contentHash,
+          size: member.file.size,
+          mtimeMs: member.file.mtimeMs,
+          title: member.extraction.title,
+          pageKey,
+        });
+      }
     }
 
     // 已从磁盘删除的来源：仅清理索引，不删除 Wiki 页面（S3 再由 Lint 提示）。
