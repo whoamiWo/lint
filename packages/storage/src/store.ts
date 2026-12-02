@@ -136,7 +136,13 @@ export class SqliteStore implements StorePort {
         this.#db.execSync('COMMIT');
       } catch (error) {
         this.#db.execSync('ROLLBACK');
-        throw error;
+        // 裸 sqlite 错误（duplicate column name 等）会直接冒到用户面前，
+        // 违反错误码契约；统一包成可读的 DB_ERROR，并说明最常见成因。
+        throw new LintWikiError('DB_ERROR', {
+          details: { reason: '本地索引数据异常，迁移失败。', migrationVersion: migration.version },
+          detailMessage: '本地索引数据异常，迁移失败。请删除 .lintwiki/index.sqlite 后重新运行（会重建索引，不改 Markdown）。',
+          cause: error,
+        });
       }
     }
   }
@@ -253,6 +259,14 @@ export class SqliteStore implements StorePort {
           claim.subject, claim.predicate, claim.object],
       );
     }
+  }
+
+  async deleteClaimsBySource(pageKey: string, blockKey: string, sourcePath: string): Promise<void> {
+    this.#db.runSync('DELETE FROM claims WHERE page_key = ? AND block_key = ? AND source_path = ?', [
+      pageKey,
+      blockKey,
+      sourcePath,
+    ]);
   }
 
   async listClaims(pageKey: string): Promise<ClaimRecord[]> {

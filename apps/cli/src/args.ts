@@ -36,7 +36,7 @@ export const COMMAND_SPECS: Record<string, CommandSpec> = {
   serve: { valued: ['--root', '--port', '--web-root'], boolean: ['--no-open', '--self-check'] },
   doctor: { valued: ['--root', '--run'], boolean: ['--recover', '--mark-completed', '--json'] },
   claims: { valued: ['--root', '--key', '--note'], boolean: ['--json'] },
-  conflicts: { valued: ['--root', '--conflict', '--winner'], boolean: ['--json'] },
+  conflicts: { valued: ['--root', '--conflict', '--winner', '--note'], boolean: ['--json'] },
   search: { valued: ['--root'], boolean: ['--json'] },
 };
 

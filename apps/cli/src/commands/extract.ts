@@ -3,7 +3,7 @@ import { join, resolve } from 'node:path';
 import { parseFrontmatter, resolvePageKey, sha256, type LintWikiConfig } from '@lintwiki/core';
 import { detectConflicts } from '@lintwiki/core/claims/conflict';
 import { normalizeClaims } from '@lintwiki/core/claims/normalize';
-import { createExtractor, InMemoryExtractionCache, withCache, withFallback, LocalDeterministicExtractor } from '@lintwiki/llm';
+import { createExtractor, InMemoryExtractionCache, withCache, withFallback, LocalDeterministicExtractor, ProviderHttpError } from '@lintwiki/llm';
 import { SqliteStore } from '@lintwiki/storage';
 import { persistNormalizedClaims } from '@lintwiki/core/claims/persist';
 import { loadConfigFromWorkspace } from './preview.js';
@@ -88,13 +88,21 @@ export async function runExtractCommand(options: ExtractCommandOptions): Promise
       ? primary
       : withCache(withFallback(primary, new LocalDeterministicExtractor()), new InMemoryExtractionCache(), config.providers.model);
 
-  const extraction = await guarded.extract({
-    sourcePath: options.source,
-    content,
-    contentHash: sha256(content),
-    promptVersion: PROMPT_VERSION,
-    ...(config.providers.model ? { model: config.providers.model } : {}),
-  });
+  let extraction: Awaited<ReturnType<typeof guarded.extract>>;
+  try {
+    extraction = await guarded.extract({
+      sourcePath: options.source,
+      content,
+      contentHash: sha256(content),
+      promptVersion: PROMPT_VERSION,
+      ...(config.providers.model ? { model: config.providers.model } : {}),
+    });
+  } catch (error) {
+    // 授权/配置类错误（4xx）不会回退本地：提示用户修配置，而不是让本地结果顶上。
+    const message = error instanceof Error ? error.message : String(error);
+    options.err(`抽取失败：${message}` + (error instanceof ProviderHttpError && error.status >= 400 && error.status < 500 ? '（请检查密钥、模型名与服务配置；此类错误不会自动回退本地。）' : '') + '\n');
+    return 2;
+  }
 
   const normalized = normalizeClaims({
     claims: extraction.claims,
@@ -102,7 +110,6 @@ export async function runExtractCommand(options: ExtractCommandOptions): Promise
     sourceContent: content,
     provenance: extraction.provenance,
   });
-  const conflicts = detectConflicts(normalized.claims);
   // 候选要挂在实际页面 key 上，而不是源文件路径：
   // frontmatter / explicit 策略下两者不同，挂错会让页面详情与冲突检测看不到候选。
   const mapping = resolvePageKey({
@@ -111,6 +118,8 @@ export async function runExtractCommand(options: ExtractCommandOptions): Promise
     config,
   });
   const pageKey = 'pageKey' in mapping ? mapping.pageKey : options.source.replace(/\.md$/i, '');
+  // conflictKey 与 Web/落库侧用同一套算法（含 pageKey），否则输出的 key 交给 resolve 会「找不到」。
+  const conflicts = detectConflicts(normalized.claims, { pageKey });
   let persisted: { claims: number; provenance: unknown } | undefined;
   if (options.persist) {
     const store = new SqliteStore({ filename: join(options.cwd, '.lintwiki', 'index.sqlite') });
@@ -118,6 +127,7 @@ export async function runExtractCommand(options: ExtractCommandOptions): Promise
       persisted = await persistNormalizedClaims({
         store,
         pageKey,
+        sourcePath: options.source,
         sourceContent: content,
         claims: normalized,
         provenance: extraction.provenance,

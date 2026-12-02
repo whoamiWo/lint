@@ -1,4 +1,6 @@
-export type AdjudicationDecision = 'accept' | 'reject' | 'merge' | 'defer' | 'mute';
+// 'resolve'：问题级事件的「已解决」收口（issue 状态同步置为 resolved），
+// 与 'mute'（忽略）/'defer'（搁置）语义不同，不能互相替代。
+export type AdjudicationDecision = 'accept' | 'reject' | 'merge' | 'defer' | 'mute' | 'resolve';
 
 /** accepted claim 的自包含载荷：即使索引被删除也能重建内容。 */
 export interface ClaimPayload {

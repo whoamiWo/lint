@@ -1,5 +1,8 @@
+import { randomUUID } from 'node:crypto';
 import type { AdjudicationEvent, ClaimPayload } from './types.js';
-import { foldAdjudications, parseAdjudications } from './jsonl.js';
+import { evidenceSnapshotHash, foldAdjudications, parseAdjudications } from './jsonl.js';
+import { claimKeyCandidates } from '../claims/normalize.js';
+import type { LintIssueRecord, LintIssueStatus } from '../ports/store.js';
 
 export interface AcceptedClaim extends ClaimPayload {
   claimKey: string;
@@ -38,6 +41,28 @@ export function foldClaimDecisions(events: readonly AdjudicationEvent[]): ClaimD
   return { accepted: [...unique.values()], rejectedKeys };
 }
 
+/**
+ * 这条候选是否已被驳回/静音。
+ * claimKey 已不含行号；历史裁决事件按旧键（含行号）落盘，
+ * 用 claimKeyCandidates 同时匹配新键与全部旧键，升级期间两种身份都认。
+ */
+export function isClaimRejected(
+  claim: {
+    claimKey: string;
+    subject: string;
+    predicate: string;
+    object: string;
+    evidence?: readonly { sourcePath: string; startLine: number; endLine: number }[];
+    sourcePath?: string;
+    startLine?: number;
+    endLine?: number;
+  },
+  events: readonly AdjudicationEvent[],
+): boolean {
+  const decisions = foldClaimDecisions(events);
+  return claimKeyCandidates(claim).some((key) => decisions.rejectedKeys.has(key));
+}
+
 function findPayload(events: readonly AdjudicationEvent[], claimKey: string): ClaimPayload | undefined {
   for (let index = events.length - 1; index >= 0; index -= 1) {
     const event = events[index];
@@ -58,4 +83,119 @@ export function readClaimDecisions(content: string): ClaimDecisionSummary {
  */
 export function renderAcceptedClaim(claim: AcceptedClaim): string {
   return `- ${claim.text}（来源：\`${claim.sourcePath}:${claim.startLine}\` · 已接受）\n`;
+}
+
+export type ConflictDecision = 'resolve' | 'dismiss' | 'reopen';
+
+export interface ConflictIssuePort {
+  listIssues(filter?: { pageKey?: string; status?: LintIssueStatus }): Promise<LintIssueRecord[]>;
+  setIssueStatus(id: string, status: LintIssueStatus): Promise<void>;
+}
+
+/**
+ * 冲突裁决的唯一实现：Web 与 CLI 共用，保证同一条冲突在两端落到同一个终态。
+ * 此前 CLI 只写 JSONL 不动 issue 状态、server 立即 setIssueStatus('resolved')，
+ * 用户能看到「已裁决」但问题列表里还挂着，或者相反。
+ *
+ * decision 语义：
+ * - resolve：接受胜方、驳回其余成员（由调用方负责成员事件），本函数负责事件与问题收口；
+ * - dismiss：把冲突问题静音（不再提示），不动结论；
+ * - reopen：把已解决的冲突问题重新打开（defer 事件让抑制失效）。
+ */
+export interface ConflictClaimRef {
+  claimKey: string;
+  text: string;
+  sourcePath: string;
+  startLine: number;
+  endLine: number;
+  provider: string;
+}
+
+export async function applyConflictDecision(options: {
+  events: readonly AdjudicationEvent[];
+  pageKey: string;
+  conflictKey: string;
+  decision: ConflictDecision;
+  note?: string;
+  store: ConflictIssuePort;
+  append: (event: AdjudicationEvent) => Promise<void>;
+  /** resolve 时必填：胜方（接受并写入 payload）。 */
+  winner?: ConflictClaimRef;
+  /** resolve 时必填：全部成员（胜方以外的会被驳回）。 */
+  members?: readonly ConflictClaimRef[];
+  now?: string;
+}): Promise<{ event: AdjudicationEvent; issueUpdated: boolean; rejected: number }> {
+  const now = options.now ?? new Date().toISOString();
+  const note = options.note ?? '';
+  let rejected = 0;
+
+  // 1) 成员裁决：接受胜方（带 payload，可重建条目）、驳回其余成员。
+  if (options.decision === 'resolve') {
+    if (!options.winner || !options.members) {
+      throw new Error('冲突裁决缺少胜方或成员列表。');
+    }
+    const winner = options.winner;
+    await options.append({
+      id: randomUUID(),
+      targetType: 'claim',
+      targetKey: winner.claimKey,
+      decision: 'accept',
+      actor: 'local-user',
+      note,
+      evidenceSnapshotHash: `${winner.sourcePath}:${winner.startLine}:${winner.endLine}`,
+      createdAt: now,
+      payload: {
+        text: winner.text,
+        sourcePath: winner.sourcePath,
+        startLine: winner.startLine,
+        endLine: winner.endLine,
+        provider: winner.provider,
+      },
+    });
+    for (const member of options.members) {
+      if (member.claimKey === winner.claimKey) continue;
+      await options.append({
+        id: randomUUID(),
+        targetType: 'claim',
+        targetKey: member.claimKey,
+        decision: 'reject',
+        actor: 'local-user',
+        note,
+        evidenceSnapshotHash: `${member.sourcePath}:${member.startLine}:${member.endLine}`,
+        createdAt: now,
+      });
+      rejected += 1;
+    }
+  }
+
+  // 2) 问题收口：同一页、证据里带这个冲突键的 CLAIM_CONFLICT。
+  const issues = await options.store.listIssues();
+  const issue = issues.find(
+    (item) =>
+      item.ruleId === 'CLAIM_CONFLICT' &&
+      item.pageKey === options.pageKey &&
+      item.evidence.includes(options.conflictKey),
+  );
+
+  const event: AdjudicationEvent = {
+    id: randomUUID(),
+    targetType: 'issue',
+    targetKey: issue?.fingerprint ?? options.conflictKey,
+    decision: options.decision === 'dismiss' ? 'mute' : options.decision === 'reopen' ? 'defer' : 'resolve',
+    actor: 'local-user',
+    note,
+    evidenceSnapshotHash: evidenceSnapshotHash([
+      'CLAIM_CONFLICT',
+      options.pageKey,
+      '',
+      issue?.evidence ?? options.conflictKey,
+    ]),
+    createdAt: now,
+  };
+  await options.append(event);
+
+  if (!issue) return { event, issueUpdated: false, rejected };
+  const status = options.decision === 'resolve' ? 'resolved' : options.decision === 'dismiss' ? 'muted' : 'open';
+  await options.store.setIssueStatus(issue.id, status);
+  return { event, issueUpdated: issue.status !== status, rejected };
 }

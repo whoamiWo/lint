@@ -7,6 +7,9 @@ import { sha256 } from '../markdown/scan.js';
 export async function persistNormalizedClaims(options: {
   store: StorePort;
   pageKey: string;
+  /** 本次抽取的来源文件（claims 相对路径）；收敛与主证据选择都以它为准。
+   * 缺省时按本批结论的主证据推断（兼容旧调用点）。 */
+  sourcePath?: string;
   sourceContent: string;
   claims: NormalizedClaims;
   provenance: ExtractionProvenance;
@@ -37,6 +40,11 @@ export async function persistNormalizedClaims(options: {
       object: claim.object,
     });
   }
+  // 同一来源的结论要以「本次抽取」为准收敛：行号漂移不改变结论身份（claimKey 不含行号），
+  // 但真正的新增/删除必须同步反映——旧的追加语义会让同一来源的记录无限叠加，
+  // 已驳回的结论也会跟着复活。
+  const sourcePath = options.sourcePath ?? (options.claims.claims.length > 0 ? primaryEvidence(options.claims.claims[0]!)?.sourcePath : undefined);
+  if (sourcePath !== undefined) await options.store.deleteClaimsBySource?.(options.pageKey, 'claims', sourcePath);
   await options.store.upsertClaims(options.pageKey, 'claims', claimRecords);
   const provenance: BlockProvenanceRecord = {
     pageKey: options.pageKey,

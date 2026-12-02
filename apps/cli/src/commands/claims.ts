@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { parseAdjudications } from '@lintwiki/core/adjudication/jsonl';
-import { foldClaimDecisions } from '@lintwiki/core/adjudication/claims';
+import { applyConflictDecision, foldClaimDecisions, isClaimRejected } from '@lintwiki/core/adjudication/claims';
 import { appendAdjudicationToFile } from '@lintwiki/core/adjudication/append';
 import type { ClaimPayload } from '@lintwiki/core/adjudication/types';
 import { computeStoredConflicts } from '@lintwiki/core/claims/conflicts-db';
@@ -37,7 +37,9 @@ async function readDecisions(root: string) {
 export async function runClaimsCommand(options: ClaimsOptions): Promise<number> {
   const store = new SqliteStore({ filename: join(options.cwd, '.lintwiki', 'index.sqlite') });
   try {
-    const allClaims = await store.listAllClaims();
+    // entries 区块存的是「已渲染进页面的条目」，不是待裁决候选。
+    // 混进来会让用户对着一个 accept 无效的 key 点确认，实际什么都没发生。
+    const allClaims = (await store.listAllClaims()).filter((claim) => claim.blockKey === 'claims');
     const events = await readDecisions(options.cwd);
     const decisions = foldClaimDecisions(events);
     const acceptedKeys = new Set(decisions.accepted.map((claim) => claim.claimKey));
@@ -51,7 +53,7 @@ export async function runClaimsCommand(options: ClaimsOptions): Promise<number> 
         provider: claim.provider,
         status: acceptedKeys.has(claim.claimKey)
           ? 'accepted'
-          : decisions.rejectedKeys.has(claim.claimKey)
+          : isClaimRejected(claim, events)
             ? 'rejected'
             : 'candidate',
       }));
@@ -119,6 +121,7 @@ export interface ConflictsOptions {
   action: 'list' | 'resolve';
   conflictKey?: string;
   winnerClaimKey?: string;
+  note?: string;
   json?: boolean;
   out: (text: string) => void;
   err: (text: string) => void;
@@ -172,39 +175,38 @@ export async function runConflictsCommand(options: ConflictsOptions): Promise<nu
     }
 
     const path = adjudicationPath(options.cwd);
-    const createdAt = new Date().toISOString();
-    await appendAdjudicationToFile(path, {
-      id: randomUUID(),
-      targetType: 'claim',
-      targetKey: winner.claimKey,
-      decision: 'accept',
-      actor: 'local-user',
-      note: '',
-      evidenceSnapshotHash: `${winner.sourcePath}:${winner.startLine}:${winner.endLine}`,
-      createdAt,
-      payload: {
+    const note = options.note ?? '';
+
+    // 与 Web 共用同一实现：成员裁决事件 + 问题收口（事件与状态），两端终态一致。
+    const result = await applyConflictDecision({
+      events,
+      pageKey: target.pageKey,
+      conflictKey: target.conflictKey,
+      decision: 'resolve',
+      note,
+      store,
+      append: (event) => appendAdjudicationToFile(path, event),
+      winner: {
+        claimKey: winner.claimKey,
         text: winner.text,
         sourcePath: winner.sourcePath,
         startLine: winner.startLine,
         endLine: winner.endLine,
         provider: winner.provider,
       },
+      members: target.claims.map((claim) => ({
+        claimKey: claim.claimKey,
+        text: claim.text,
+        sourcePath: claim.sourcePath,
+        startLine: claim.startLine,
+        endLine: claim.endLine,
+        provider: claim.provider,
+      })),
     });
-    for (const claim of target.claims) {
-      if (claim.claimKey === winner.claimKey) continue;
-      await appendAdjudicationToFile(path, {
-        id: randomUUID(),
-        targetType: 'claim',
-        targetKey: claim.claimKey,
-        decision: 'reject',
-        actor: 'local-user',
-        note: '',
-        evidenceSnapshotHash: `${claim.sourcePath}:${claim.startLine}:${claim.endLine}`,
-        createdAt,
-      });
-    }
 
-    options.out(`已裁决：${winner.text}\n驳回 ${target.claims.length - 1} 条相反结论。\n下次预览并应用后，胜方条目会进入页面。\n`);
+    options.out(
+      `已裁决：${winner.text}\n驳回 ${target.claims.length - 1} 条相反结论。${result.issueUpdated ? '' : '（没有对应的未决问题需要收口）'}\n下次预览并应用后，胜方条目会进入页面。\n`,
+    );
     return 0;
   } finally {
     await store.close();

@@ -60,9 +60,9 @@ describe('远端抽取基类', () => {
     expect(result.usage.outputTokens).toBe(22);
   });
 
-  it('成本按每百万输入 token 单价计算', async () => {
-    const result = await new Stub({ content: VALID, inputTokens: 1_000_000 }).extract(input);
-    // openai 默认 0.15 美元/百万
+  it('成本按每百万输入 token 单价计算（输出为 0 时只剩输入成本）', async () => {
+    const result = await new Stub({ content: VALID, inputTokens: 1_000_000, outputTokens: 0 }).extract(input);
+    // openai 默认 0.15 美元/百万输入
     expect(result.usage.estimatedCostUsd).toBeCloseTo(0.15, 6);
     expect(result.provenance.estimatedCostUsd).toBeCloseTo(0.15, 6);
   });

@@ -127,7 +127,8 @@ describe('extract 远端真实链路', () => {
     expect(stub.requests[0]?.headers.authorization).toBe(`Bearer ${SECRET}`);
     expect(output.out()).toContain('生成方式：openai');
     expect(output.out()).toContain('200 输入 / 60 输出');
-    expect(output.out()).toContain('0.000030');
+    // 输入 200 tok × 0.15 + 输出 60 tok × 0.6 = 0.000066 美元（双价制，S7.44）
+    expect(output.out()).toContain('0.000066');
 
     const store = new SqliteStore({ filename: join(root, '.lintwiki', 'index.sqlite') });
     const claims = await store.listClaims('a');
@@ -143,7 +144,8 @@ describe('extract 远端真实链路', () => {
     expect(provenance?.model).toBe('gpt-4o-mini');
     expect(provenance?.inputTokens).toBe(200);
     expect(provenance?.outputTokens).toBe(60);
-    expect(provenance?.estimatedCostUsd).toBeCloseTo(0.00003, 10);
+    // 输入 200 tok × 0.15 + 输出 60 tok × 0.6（双价制，S7.44）。
+    expect(provenance?.estimatedCostUsd).toBeCloseTo(0.000066, 10);
   });
 
   it('密钥不出现在输出、错误与 JSONL 中', async () => {

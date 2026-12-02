@@ -248,6 +248,8 @@ export function App() {
 
         {selectedIssue ? (
           <AdjudicationPanel
+            // 换一条问题时必须重置草稿：否则上一条的备注/选择会带到下一条上。
+            key={selectedIssue.id}
             issue={selectedIssue}
             busy={phase.kind === 'busy'}
             onClose={() => setSelectedIssue(null)}

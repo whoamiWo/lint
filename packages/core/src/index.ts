@@ -15,7 +15,7 @@ export type { ErrorCode, PublicError } from './errors/codes.js';
 export { parseBlocks, replaceBlockContent } from './markdown/block.js';
 export type { BlockParseError, BlockParseErrorCode, BlockSpan, ParseBlocksResult, ReplaceBlockResult } from './markdown/block.js';
 export { parseFrontmatter } from './markdown/frontmatter.js';
-export { isWithinPath } from './fs/path-guard.js';
+export { isRealPathWithin, isWithinPath } from './fs/path-guard.js';
 export { extractLinks, normalizeLinkTarget } from './markdown/links.js';
 export type { ExtractedLink, ExtractedLinkKind } from './markdown/links.js';
 export type { FrontmatterResult } from './markdown/frontmatter.js';
@@ -46,6 +46,8 @@ export { LINT_RULES, isBlockingRule, ruleHint, ruleLayer, ruleMessage, ruleSever
 export type { LintLayer, LintRuleId, LintSeverity } from './lint/rules.js';
 export { normalizeClaims } from './claims/normalize.js';
 export { detectConflicts } from './claims/conflict.js';
+export { applyConflictDecision, isClaimRejected } from './adjudication/claims.js';
+export { legacyEvidenceKey } from './claims/normalize.js';
 export { computeStoredConflicts, conflictKeyOf } from './claims/conflicts-db.js';
 export type { StoredConflict, StoredConflictClaim } from './claims/conflicts-db.js';
 export { persistNormalizedClaims } from './claims/persist.js';

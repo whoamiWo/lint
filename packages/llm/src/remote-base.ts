@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import type { ClaimExtractor, ExtractionInput, ExtractionResult, HttpClientOptions, LlmProviderName, RawClaim } from '@lintwiki/core/ports/llm';
 import { RawClaimsResponseSchema } from '@lintwiki/core/claims/schema';
+import { pricingFor } from '@lintwiki/core/ports/llm';
 import { postJson, parseStructuredContent } from './http.js';
 
 export interface RemoteExtractorOptions extends HttpClientOptions {
@@ -9,6 +10,8 @@ export interface RemoteExtractorOptions extends HttpClientOptions {
   model: string;
   provider: Exclude<LlmProviderName, 'local-deterministic'>;
   pricePerMillionInputTokens?: number;
+  /** 每百万输出 token 的美元单价；未提供则按模型单价表。 */
+  pricePerMillionOutputTokens?: number;
 }
 
 export abstract class RemoteExtractor implements ClaimExtractor {
@@ -29,7 +32,10 @@ export abstract class RemoteExtractor implements ClaimExtractor {
     const validated = RawClaimsResponseSchema.parse(parsed);
     const inputTokens = response.inputTokens ?? Math.ceil(input.content.length / 2);
     const outputTokens = response.outputTokens ?? Math.ceil(response.content.length / 2);
-    const price = this.options.pricePerMillionInputTokens ?? (this.provider === 'anthropic' ? 0.8 : 0.15);
+    const pricing = pricingFor(this.provider, this.options.model);
+    const inputPrice = this.options.pricePerMillionInputTokens ?? pricing.input;
+    const outputPrice = this.options.pricePerMillionOutputTokens ?? pricing.output;
+    const estimatedCostUsd = (inputTokens / 1_000_000) * inputPrice + (outputTokens / 1_000_000) * outputPrice;
     const inputHash = createHash('sha256').update(`${input.contentHash}\0${input.promptVersion}\0${this.options.model}`).digest('hex');
     return {
       claims: validated.claims as RawClaim[],
@@ -41,9 +47,9 @@ export abstract class RemoteExtractor implements ClaimExtractor {
         sourceHash: input.contentHash,
         inputTokens,
         outputTokens,
-        estimatedCostUsd: inputTokens / 1_000_000 * price,
+        estimatedCostUsd,
       },
-      usage: { inputTokens, outputTokens, estimatedCostUsd: inputTokens / 1_000_000 * price },
+      usage: { inputTokens, outputTokens, estimatedCostUsd },
     };
   }
 

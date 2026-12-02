@@ -1,7 +1,15 @@
-import { createHash } from 'node:crypto';
+import { conflictKeyOf } from './conflicts-db.js';
 import type { Claim, ClaimConflict } from './types.js';
 
-export function detectConflicts(claims: readonly Claim[]): ClaimConflict[] {
+/**
+ * 从一次抽取的结果中找冲突（同一页内，subject+predicate 相同但 object 不同）。
+ * conflictKey 与落库后的 conflicts-db / Lint 冲突问题使用同一套算法
+ * （conflictKeyOf(pageKey + subject + predicate)）——否则 CLI --json 输出的 key
+ * 交给 `claims conflicts resolve` 会永远「找不到」。
+ * 需要传 pageKey；缺失（纯本地演示）时用空串，仅保证同一调用内一致。
+ */
+export function detectConflicts(claims: readonly Claim[], options: { pageKey?: string } = {}): ClaimConflict[] {
+  const pageKey = options.pageKey ?? '';
   const groups = new Map<string, Claim[]>();
   for (const claim of claims) {
     const key = `${claim.subject}\0${claim.predicate}`;
@@ -16,7 +24,7 @@ export function detectConflicts(claims: readonly Claim[]): ClaimConflict[] {
     const [subject, predicate] = key.split('\0');
     if (!subject || !predicate) continue;
     conflicts.push({
-      conflictKey: createHash('sha256').update(`${key}\0${[...objects].sort().join('\0')}`).digest('hex'),
+      conflictKey: conflictKeyOf({ pageKey, subject, predicate }),
       subject,
       predicate,
       claims: group,

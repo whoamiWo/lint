@@ -1,13 +1,11 @@
 import { useState } from 'react';
 import type { IssueView } from './IssueList';
+import { DECISION_LABELS, canSubmitDecision, emptyDecisionDraft, type DecisionValue } from '../adjudication-view';
 
-const DECISIONS = [
-  { value: 'accept', label: '确认这条结论' },
-  { value: 'reject', label: '驳回这条结论' },
-  { value: 'merge', label: '与已有内容合并' },
-  { value: 'defer', label: '暂缓处理' },
-  { value: 'mute', label: '不再提示' },
-];
+const DECISIONS = (Object.keys(DECISION_LABELS) as DecisionValue[]).map((value) => ({
+  value,
+  label: DECISION_LABELS[value],
+}));
 
 export function AdjudicationPanel({
   issue,
@@ -20,8 +18,8 @@ export function AdjudicationPanel({
   onSubmit: (decision: string, note: string) => void;
   onClose: () => void;
 }) {
-  const [decision, setDecision] = useState('defer');
-  const [note, setNote] = useState('');
+  // 初值为空：必须显式选择，避免「没点就保存」写进一条永不生效的 defer 事件。
+  const [draft, setDraft] = useState(emptyDecisionDraft);
 
   return (
     <aside className="rounded-lg border border-slate-300 p-4">
@@ -47,8 +45,8 @@ export function AdjudicationPanel({
               type="radio"
               name="decision"
               value={item.value}
-              checked={decision === item.value}
-              onChange={() => setDecision(item.value)}
+              checked={draft.decision === item.value}
+              onChange={() => setDraft((current) => ({ ...current, decision: item.value }))}
             />
             {item.label}
           </label>
@@ -59,15 +57,18 @@ export function AdjudicationPanel({
         className="mt-3 w-full rounded border border-slate-300 p-2 text-xs"
         rows={2}
         placeholder="备注（可选）"
-        value={note}
-        onChange={(event) => setNote(event.target.value)}
+        value={draft.note}
+        onChange={(event) => setDraft((current) => ({ ...current, note: event.target.value }))}
       />
 
       <button
         type="button"
         className="mt-3 w-full rounded bg-slate-900 px-3 py-1.5 text-xs text-white disabled:opacity-40"
-        disabled={busy}
-        onClick={() => onSubmit(decision, note)}
+        disabled={busy || !canSubmitDecision(draft)}
+        onClick={() => {
+          if (draft.decision === null) return;
+          onSubmit(draft.decision, draft.note);
+        }}
       >
         {busy ? '正在保存…' : '保存处理结果'}
       </button>

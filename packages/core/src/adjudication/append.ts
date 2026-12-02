@@ -1,4 +1,4 @@
-import { appendFile, mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { appendFile, mkdir, open, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import type { AdjudicationEvent } from './types.js';
@@ -103,8 +103,28 @@ export async function appendAdjudicationToFile(
   const lockPath = `${path}.lock`;
   const token = await acquireLock(lockPath, options.lockTimeoutMs ?? LOCK_TIMEOUT_MS, options.staleLockMs ?? STALE_LOCK_MS);
   try {
+    // 自愈：上一行末尾的换行缺失时（手工编辑/崩溃），新事件会粘进旧行，
+    // 导致解析器同时丢弃两条裁决。追加前先补齐。
+    const tail = await lastByte(path);
+    if (tail !== undefined && tail !== '\n') {
+      await appendFile(path, '\n', { encoding: 'utf8', flag: 'a' });
+    }
     await appendFile(path, adjudicationLine(event), { encoding: 'utf8', flag: 'a' });
   } finally {
     await releaseLock(lockPath, token);
+  }
+}
+
+async function lastByte(path: string): Promise<string | undefined> {
+  const handle = await open(path, 'r').catch(() => undefined);
+  if (!handle) return undefined;
+  try {
+    const info = await handle.stat();
+    if (info.size === 0) return undefined;
+    const buffer = Buffer.alloc(1);
+    await handle.read(buffer, 0, 1, info.size - 1);
+    return buffer.toString('utf8');
+  } finally {
+    await handle.close().catch(() => undefined);
   }
 }

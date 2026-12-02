@@ -2,7 +2,7 @@ import { existsSync } from 'node:fs';
 import { readFile, readdir } from 'node:fs/promises';
 import { join, normalize, resolve } from 'node:path';
 import { readJournal } from './journal.js';
-import { isWithinPath } from '../fs/path-guard.js';
+import { isRealPathWithin } from '../fs/path-guard.js';
 import { findTempFiles } from './temp-files.js';
 
 export type RecoveryReportStatus =
@@ -43,7 +43,7 @@ export interface InspectRecoveryOptions {
 
 async function defaultHash(wikiDir: string, relativePath: string): Promise<string | null> {
   const target = resolve(wikiDir, relativePath);
-  if (!isWithinPath(wikiDir, target) || !existsSync(target)) return null;
+  if (!isRealPathWithin(wikiDir, target) || !existsSync(target)) return null;
   const { sha256 } = await import('../markdown/scan.js');
   return sha256(await readFile(target));
 }
@@ -82,7 +82,7 @@ export async function inspectRecovery(root: string, options: InspectRecoveryOpti
   for (const file of journal.files) {
     const target = normalize(resolve(wikiDir, file.path));
     const wikiRoot = wikiDir;
-    if (!isWithinPath(wikiRoot, target) || file.path.includes('..')) {
+    if (!isRealPathWithin(wikiRoot, target) || file.path.includes('..')) {
       files.push({ ...file, currentHash: null, state: 'invalid_path', action: 'manual-intervention' });
       blockers.push(`检测到越界路径：${file.path}`);
       continue;

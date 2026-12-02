@@ -150,6 +150,11 @@ export interface StorePort {
   ): Promise<void>;
   listClaims(pageKey: string): Promise<ClaimRecord[]>;
   listAllClaims(): Promise<ClaimRecord[]>;
+  /**
+   * 删除某 (pageKey, blockKey) 下来源于指定来源文件的记录。
+   * 候选抽取按来源逐个收敛；不提供时 persist 退化为追加语义。
+   */
+  deleteClaimsBySource?(pageKey: string, blockKey: string, sourcePath: string): Promise<void>;
   /** 增量写入或覆盖单个页面的全文索引。 */
   indexPageText(pageKey: string, path: string, raw: string): Promise<void>;
   /** 按 FTS5 MATCH 表达式检索，返回按相关度排序的页面。 */

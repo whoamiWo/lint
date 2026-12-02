@@ -199,6 +199,19 @@ export async function buildPlan(options: BuildPlanOptions): Promise<CompilePlan>
     byPageKey.set(item.mapping.pageKey, list);
   }
 
+  // directory 策略下 pageKey 完全由文件名派生：两个不同来源落到同一 key
+  // 必然是碰撞（大小写归并、特殊字符归一、超长截断），它们会被静默合并进同一页面。
+  // frontmatter / explicit 策略下同 key 是用户显式意图，不告警。
+  if (config.pageMapping.strategy === 'directory') {
+    for (const [pageKey, members] of byPageKey) {
+      if (members.length < 2) continue;
+      warnings.push(
+        `来源 ${members.map((member) => member.path).join('、')} 的 pageKey 都归并为「${pageKey}」，会合并进同一页面；` +
+          '如需分开，请改用 frontmatter 指定 wiki_page 或重命名文件。',
+      );
+    }
+  }
+
   // 先筛出「本批需要处理」的页面，再按单批上限截断。
   // maxPagesPerBatch 以前只存在于配置里、产品代码零引用，用户改它没有任何效果；
   // 首次导入上百个文件时一次性生成，远端 provider 下会变成不可中断的长任务。

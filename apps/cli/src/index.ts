@@ -137,11 +137,13 @@ export async function runAsync(argv: readonly string[], io: CliIO, cwd = process
     const action = sub === 'resolve' ? 'resolve' : 'list';
     const conflictKey = values.get('--conflict');
     const winnerClaimKey = values.get('--winner');
+    const note = values.get('--note');
     return runConflictsCommand({
       cwd: workspace,
       action,
       ...(conflictKey !== undefined ? { conflictKey } : {}),
       ...(winnerClaimKey !== undefined ? { winnerClaimKey } : {}),
+      ...(note !== undefined ? { note } : {}),
       json,
       out: io.out,
       err: io.err,

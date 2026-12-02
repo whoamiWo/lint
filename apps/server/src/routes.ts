@@ -6,6 +6,7 @@ import {
   APP_VERSION,
   ERROR_HTTP_STATUS,
   isWithinPath,
+  isRealPathWithin,
   ERROR_MESSAGES,
   ERROR_HINTS,
   LintWikiError,
@@ -22,7 +23,7 @@ import {
   foldAdjudications,
   parseAdjudications,
 } from '@lintwiki/core/adjudication/jsonl';
-import { foldClaimDecisions } from '@lintwiki/core/adjudication/claims';
+import { applyConflictDecision, foldClaimDecisions, isClaimRejected } from '@lintwiki/core/adjudication/claims';
 import { computeStoredConflicts } from '@lintwiki/core/claims/conflicts-db';
 import { SCHEMA_VERSION } from '@lintwiki/storage';
 import { buildMatchQuery } from '@lintwiki/core/search/tokenize';
@@ -44,6 +45,7 @@ const DECISION_TO_STATUS: Record<AdjudicationDecision, LintIssueStatus> = {
   merge: 'resolved',
   defer: 'open',
   mute: 'muted',
+  resolve: 'resolved',
 };
 
 function ok(body: unknown): ApiResult {
@@ -256,7 +258,8 @@ async function readPage(workspace: Workspace, pageKey: string): Promise<PageView
   const relative = indexed?.path ?? `${pageKey}.md`;
   // pageKey 来自 URL，可用编码的 .. 拼出 wikiDir 之外的路径，必须校验。
   const target = resolve(workspace.wikiDir, relative);
-  if (!isWithinPath(workspace.wikiDir, target)) return undefined;
+  // 用 realpath 校验：wiki/ 里存在指向工作区外的符号链接时，词法判断仍会放行。
+  if (!isRealPathWithin(workspace.wikiDir, target)) return undefined;
   let content: string;
   try {
     content = await readFile(target, 'utf8');
@@ -420,7 +423,8 @@ async function recoverRun(workspace: Workspace, runId: string): Promise<ApiResul
 export { foldAdjudications, readAdjudications, toPublicError, LintWikiError };
 
 async function listClaims(workspace: Workspace): Promise<ApiResult> {
-  const claims = await workspace.store.listAllClaims();
+  // 只返回候选（claims 区块）；entries 是已渲染进页面的条目，对它 accept 不会生效。
+  const claims = (await workspace.store.listAllClaims()).filter((claim) => claim.blockKey === 'claims');
   const events = await readAdjudications(workspace);
   const decisions = foldClaimDecisions(events);
   const accepted = new Set(decisions.accepted.map((claim) => claim.claimKey));
@@ -436,7 +440,7 @@ async function listClaims(workspace: Workspace): Promise<ApiResult> {
       provider: claim.provider,
       status: accepted.has(claim.claimKey)
         ? 'accepted'
-        : decisions.rejectedKeys.has(claim.claimKey)
+        : isClaimRejected(claim, events)
           ? 'rejected'
           : 'candidate',
     })),
@@ -451,7 +455,9 @@ async function adjudicateClaim(workspace: Workspace, body: unknown): Promise<Api
   }
 
   const claims = await workspace.store.listAllClaims();
-  const target = claims.find((claim) => claim.claimKey === request.claimKey);
+  // 只允许裁决候选结论；对 entries 行（页面条目）落 accept 事件不会产生任何效果，
+  // 应当明确报找不到，而不是写一条永远无效的裁决。
+  const target = claims.find((claim) => claim.claimKey === request.claimKey && claim.blockKey === 'claims');
   if (!target) return fail('NOT_FOUND', { claimKey: request.claimKey });
 
   const event = {
@@ -508,50 +514,34 @@ async function adjudicateConflict(workspace: Workspace, body: unknown): Promise<
   const winner = records.get(request.winnerClaimKey);
   if (!winner) return fail('NOT_FOUND', { claimKey: request.winnerClaimKey });
 
-  const createdAt = new Date().toISOString();
-  // 裁决语义：接受胜方（带 payload，可重建）、驳回其余成员。
-  await appendAdjudicationToFile(adjudicationPath(workspace), {
-    id: randomUUID(),
-    targetType: 'claim',
-    targetKey: winner.claimKey,
-    decision: 'accept',
-    actor: 'local-user',
+  // 与 CLI 共用同一实现：成员裁决事件 + 问题收口（事件与状态），两端终态一致。
+  const applied = await applyConflictDecision({
+    events,
+    pageKey: target.pageKey,
+    conflictKey: target.conflictKey,
+    decision: 'resolve',
     note: request.note ?? '',
-    evidenceSnapshotHash: `${winner.sourcePath}:${winner.startLine}:${winner.endLine}`,
-    createdAt,
-    payload: {
+    store: workspace.store,
+    append: (item) => appendAdjudicationToFile(adjudicationPath(workspace), item),
+    winner: {
+      claimKey: winner.claimKey,
       text: winner.text,
       sourcePath: winner.sourcePath,
       startLine: winner.startLine,
       endLine: winner.endLine,
       provider: winner.provider,
     },
+    members: target.claims.map((claim) => ({
+      claimKey: claim.claimKey,
+      text: claim.text,
+      sourcePath: claim.sourcePath,
+      startLine: claim.startLine,
+      endLine: claim.endLine,
+      provider: claim.provider,
+    })),
   });
-  for (const claim of target.claims) {
-    if (claim.claimKey === winner.claimKey) continue;
-    await appendAdjudicationToFile(adjudicationPath(workspace), {
-      id: randomUUID(),
-      targetType: 'claim',
-      targetKey: claim.claimKey,
-      decision: 'reject',
-      actor: 'local-user',
-      note: request.note ?? '',
-      evidenceSnapshotHash: `${claim.sourcePath}:${claim.startLine}:${claim.endLine}`,
-      createdAt,
-    });
-  }
 
-  // 立即关闭已存在的 CLAIM_CONFLICT 问题，不等下一次 apply。
-  const issue = (await workspace.store.listIssues()).find(
-    (item) =>
-      item.ruleId === 'CLAIM_CONFLICT' &&
-      item.pageKey === target.pageKey &&
-      item.status === 'open' &&
-      item.evidence.includes(target.conflictKey),
-  );
-  if (issue) await workspace.store.setIssueStatus(issue.id, 'resolved');
-
-  return ok({ ok: true, conflictKey: target.conflictKey, winner: winner.claimKey, rejected: target.claims.length - 1 });
+  return ok({ ok: true, conflictKey: target.conflictKey, winner: winner.claimKey, rejected: applied.rejected });
 }
 
 async function search(workspace: Workspace, query: string): Promise<ApiResult> {

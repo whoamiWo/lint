@@ -23,10 +23,56 @@ function quoteExists(content: string, quote: string, startLine: number, endLine:
   return normalizeForComparison(excerpt).includes(normalizeForComparison(quote));
 }
 
+/**
+ * 候选结论的身份键：同一（主谓宾 + 来源文件）只对应一条记录。
+ * 行号漂移不改变结论本身——把行号编进键会让移动过的结论复活为「新」候选，
+ * 用户已做的驳回/接受会跟着失效，同一来源的记录也会不断叠加。
+ */
 function evidenceKey(claim: { subject: string; predicate: string; object: string }, evidence: { sourcePath: string; startLine: number; endLine: number }): string {
+  return createHash('sha256')
+    .update(`${claim.subject}\0${claim.predicate}\0${claim.object}\0${evidence.sourcePath}`)
+    .digest('hex');
+}
+
+/**
+ * 升级前的旧公式（含行号）。历史裁决事件已经按旧键落盘，
+ * 读取端（isClaimRejected）用它做迁移匹配，写入端不再使用。
+ */
+export function legacyEvidenceKey(
+  claim: { subject: string; predicate: string; object: string },
+  evidence: { sourcePath: string; startLine: number; endLine: number },
+): string {
   return createHash('sha256')
     .update(`${claim.subject}\0${claim.predicate}\0${claim.object}\0${evidence.sourcePath}:${evidence.startLine}-${evidence.endLine}`)
     .digest('hex');
+}
+
+/**
+ * 按新键或旧键给出这条结论可能被裁决过的全部键（新键优先）。
+ * 索引里的 ClaimRecord 不带 evidence 数组（只有 sourcePath/startLine/endLine），
+ * 所以这里同时接受两种形态，避免调用方为了算旧键再拼一个假数组。
+ */
+export function claimKeyCandidates(claim: {
+  claimKey: string;
+  subject: string;
+  predicate: string;
+  object: string;
+  evidence?: readonly { sourcePath: string; startLine: number; endLine: number }[];
+  sourcePath?: string;
+  startLine?: number;
+  endLine?: number;
+}): string[] {
+  const keys = [claim.claimKey];
+  const evidenceList = claim.evidence ?? (
+    claim.sourcePath !== undefined && claim.startLine !== undefined && claim.endLine !== undefined
+      ? [{ sourcePath: claim.sourcePath, startLine: claim.startLine, endLine: claim.endLine }]
+      : []
+  );
+  for (const evidence of evidenceList) {
+    const legacy = legacyEvidenceKey(claim, evidence);
+    if (!keys.includes(legacy)) keys.push(legacy);
+  }
+  return keys;
 }
 
 /**

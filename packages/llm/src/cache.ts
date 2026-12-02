@@ -41,7 +41,9 @@ export function withCache(extractor: ClaimExtractor, cache: ExtractionCache, mod
       const cached = await cache.get(key);
       if (cached) return cached;
       const result = await extractor.extract(input);
-      await cache.set(key, result);
+      // 降级结果（fallbackFrom 有值）不能存进主 provider 的键：
+      // 否则主模型恢复后仍会命中本地结果，缓存把一次故障变成永久降级。
+      if (result.provenance.fallbackFrom === undefined) await cache.set(key, result);
       return result;
     },
   };

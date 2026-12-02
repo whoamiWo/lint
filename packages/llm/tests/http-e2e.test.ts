@@ -94,10 +94,10 @@ describe('远端真实 HTTP 路径', () => {
     expect(result.claims).toHaveLength(1);
     expect(result.provenance.provider).toBe('openai');
     expect(result.provenance.model).toBe('gpt-4o-mini');
-    // 用量以服务端返回为准
+    // 用量以服务端返回为准；成本按 gpt-4o-mini 的输入/输出双价（0.15 / 0.6）结算。
     expect(result.usage.inputTokens).toBe(120);
     expect(result.usage.outputTokens).toBe(45);
-    expect(result.usage.estimatedCostUsd).toBeCloseTo((120 / 1_000_000) * 0.15, 10);
+    expect(result.usage.estimatedCostUsd).toBeCloseTo((120 / 1_000_000) * 0.15 + (45 / 1_000_000) * 0.6, 10);
   });
 
   it('openai: HTTP 500 抛出 ProviderHttpError', async () => {
