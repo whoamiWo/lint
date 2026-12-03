@@ -122,6 +122,21 @@ export interface SqliteStoreOptions {
   filename: string;
 }
 
+function asClaim(row: Row): ClaimRecord {
+  const startLine = Number(row.start_line);
+  const endLine = Number(row.end_line);
+  if (!Number.isSafeInteger(startLine) || !Number.isSafeInteger(endLine) || startLine < 1 || endLine < startLine) {
+    throw new LintWikiError('DB_ERROR', { details: { reason: '结论来源行号非法。', claimKey: String(row.claim_key) } });
+  }
+  return {
+    claimKey: String(row.claim_key), pageKey: String(row.page_key), blockKey: String(row.block_key),
+    text: String(row.text), sourcePath: String(row.source_path), startLine,
+    endLine, provider: String(row.provider), sourceHash: String(row.source_hash),
+    confidence: row.confidence === null ? null : Number(row.confidence), createdAt: String(row.created_at),
+    subject: String(row.subject ?? ''), predicate: String(row.predicate ?? ''), object: String(row.object ?? ''),
+  };
+}
+
 export class SqliteStore implements StorePort {
   readonly #db: NodeSqliteDatabase;
 
@@ -374,24 +389,12 @@ export class SqliteStore implements StorePort {
 
   async listClaims(pageKey: string): Promise<ClaimRecord[]> {
     const rows = this.#db.allSync<Row>('SELECT * FROM claims WHERE page_key = ? ORDER BY start_line, claim_key', [pageKey]);
-    return rows.map((row) => ({
-      claimKey: String(row.claim_key), pageKey: String(row.page_key), blockKey: String(row.block_key),
-      text: String(row.text), sourcePath: String(row.source_path), startLine: Number(row.start_line),
-      endLine: Number(row.end_line), provider: String(row.provider), sourceHash: String(row.source_hash),
-      confidence: row.confidence === null ? null : Number(row.confidence), createdAt: String(row.created_at),
-      subject: String(row.subject ?? ''), predicate: String(row.predicate ?? ''), object: String(row.object ?? ''),
-    }));
+    return rows.map(asClaim);
   }
 
   async listAllClaims(): Promise<ClaimRecord[]> {
     const rows = this.#db.allSync<Row>('SELECT * FROM claims ORDER BY page_key, start_line, claim_key');
-    return rows.map((row) => ({
-      claimKey: String(row.claim_key), pageKey: String(row.page_key), blockKey: String(row.block_key),
-      text: String(row.text), sourcePath: String(row.source_path), startLine: Number(row.start_line),
-      endLine: Number(row.end_line), provider: String(row.provider), sourceHash: String(row.source_hash),
-      confidence: row.confidence === null ? null : Number(row.confidence), createdAt: String(row.created_at),
-      subject: String(row.subject ?? ''), predicate: String(row.predicate ?? ''), object: String(row.object ?? ''),
-    }));
+    return rows.map(asClaim);
   }
 
   async indexPageText(pageKey: string, path: string, raw: string): Promise<void> {
