@@ -16,6 +16,7 @@ import { randomUUID } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { NodeSqliteDatabase } from './db/node-sqlite.js';
+import { isAbsolute } from 'node:path';
 import { MIGRATIONS, SCHEMA_VERSION } from './schema.js';
 import { LintWikiError } from '@lintwiki/core';
 import { silenceKnownWarnings } from '@lintwiki/core/runtime/warnings';
@@ -24,8 +25,12 @@ import { spaceCjk } from '@lintwiki/core/search/tokenize';
 interface Row extends Record<string, unknown> {}
 
 function asSource(row: Row): SourceSnapshot {
+  const path = String(row.path);
+  if (path.length === 0 || isAbsolute(path) || /^[A-Za-z]:[\\/]/.test(path) || path.split(/[\\/]/).includes('..')) {
+    throw new LintWikiError('DB_ERROR', { details: { reason: '来源路径不是安全的相对路径。', sourcePath: path } });
+  }
   return {
-    path: String(row.path),
+    path,
     contentHash: String(row.content_hash),
     size: Number(row.size),
     mtimeMs: Number(row.mtime_ms),
