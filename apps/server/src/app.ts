@@ -133,6 +133,15 @@ export function createRequestHandler(options: RequestHandlerOptions) {
     }
 
     try {
+      const declaredLength = Number(request.headers['content-length']);
+      if (Number.isFinite(declaredLength) && declaredLength > MAX_BODY_BYTES) {
+        json(response, ERROR_HTTP_STATUS.PAYLOAD_TOO_LARGE, {
+          code: 'PAYLOAD_TOO_LARGE',
+          message: '这次请求的内容太大，已停止处理。',
+          hint: '请减少请求内容后重试。',
+        });
+        return;
+      }
       const bodyResult = request.method === 'POST'
         ? await readBody(request)
         : { ok: true as const, value: {} };
