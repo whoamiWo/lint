@@ -15,9 +15,11 @@ const STATUS_STYLE: Record<ClaimView['status'], string> = {
 export function ClaimPanel({
   claims,
   onDecide,
+  busy = false,
 }: {
   claims: ClaimView[];
   onDecide: (claimKey: string, decision: 'accept' | 'reject') => void;
+  busy?: boolean;
 }) {
   if (claims.length === 0) {
     return (
@@ -58,6 +60,7 @@ export function ClaimPanel({
                     <button
                       type="button"
                       className="rounded bg-emerald-600 px-2 py-0.5 text-[11px] text-white"
+                      disabled={busy}
                       onClick={() => onDecide(claim.claimKey, 'accept')}
                     >
                       接受
@@ -65,6 +68,7 @@ export function ClaimPanel({
                     <button
                       type="button"
                       className="rounded bg-slate-600 px-2 py-0.5 text-[11px] text-white"
+                      disabled={busy}
                       onClick={() => onDecide(claim.claimKey, 'reject')}
                     >
                       驳回

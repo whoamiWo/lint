@@ -5,6 +5,7 @@ import { parseAdjudications } from '@lintwiki/core/adjudication/jsonl';
 import { applyConflictDecision, foldClaimDecisions, isClaimRejected } from '@lintwiki/core/adjudication/claims';
 import { appendAdjudicationToFile } from '@lintwiki/core/adjudication/append';
 import type { ClaimPayload } from '@lintwiki/core/adjudication/types';
+import { claimKeyCandidates } from '@lintwiki/core/claims/normalize';
 import { computeStoredConflicts } from '@lintwiki/core/claims/conflicts-db';
 import { SqliteStore } from '@lintwiki/storage';
 import { LintWikiError, ERROR_HINTS } from '@lintwiki/core';
@@ -118,6 +119,7 @@ export async function runClaimsCommand(options: ClaimsOptions): Promise<number> 
       note: options.note ?? '',
       evidenceSnapshotHash: `${target.sourcePath}:${target.startLine}:${target.endLine}`,
       createdAt: new Date().toISOString(),
+      legacyTargetKeys: claimKeyCandidates(target).slice(1),
       ...(payload ? { payload } : {}),
     });
 
@@ -209,20 +211,25 @@ export async function runConflictsCommand(options: ConflictsOptions): Promise<nu
       append: (event) => appendAdjudicationToFile(path, event),
       winner: {
         claimKey: winner.claimKey,
+        legacyTargetKeys: claimKeyCandidates(allClaims.find((claim) => claim.claimKey === winner.claimKey)!).slice(1),
         text: winner.text,
         sourcePath: winner.sourcePath,
         startLine: winner.startLine,
         endLine: winner.endLine,
         provider: winner.provider,
       },
-      members: target.claims.map((claim) => ({
+      members: target.claims.map((claim) => {
+        const stored = allClaims.find((item) => item.claimKey === claim.claimKey);
+        return {
         claimKey: claim.claimKey,
+        legacyTargetKeys: stored ? claimKeyCandidates(stored).slice(1) : [],
         text: claim.text,
         sourcePath: claim.sourcePath,
         startLine: claim.startLine,
         endLine: claim.endLine,
         provider: claim.provider,
-      })),
+        };
+      }),
     });
 
     options.out(

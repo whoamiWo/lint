@@ -23,6 +23,8 @@ export interface AdjudicationEvent {
   createdAt: string;
   /** 仅 claim 类事件使用；让 JSONL 自给自足。 */
   payload?: ClaimPayload;
+  /** 升级前同一结论的旧 claimKey；读取时与 targetKey 视为同一身份。 */
+  legacyTargetKeys?: string[];
 }
 
 export interface AdjudicationRequest {

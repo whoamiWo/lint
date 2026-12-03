@@ -224,6 +224,7 @@ export function App() {
 
       <ClaimPanel
         claims={claims}
+        busy={phase.kind === 'busy'}
         onDecide={(claimKey, decision) =>
           void guard(decision === 'accept' ? '接受候选结论' : '驳回候选结论', async () => {
             await api.adjudicateClaim(claimKey, decision);

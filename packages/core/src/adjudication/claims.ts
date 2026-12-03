@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
 import type { AdjudicationEvent, ClaimPayload } from './types.js';
 import { evidenceSnapshotHash, foldAdjudications, parseAdjudications } from './jsonl.js';
 import { claimKeyCandidates } from '../claims/normalize.js';
@@ -26,14 +27,22 @@ export function foldClaimDecisions(events: readonly AdjudicationEvent[]): ClaimD
 
   for (const [key, entry] of folded) {
     if (!key.startsWith('claim:')) continue;
+    // 新旧键可能指向同一结论：payload 给出主谓宾时，旧 accept 的别名
+    // 也必须服从后续稳定键上的 reject/accept，否则同一结论同时处于两种终态。
+    const payload = findPayload(events, entry.targetKey);
+    const latest = events.findLast((event) =>
+      event.targetType === 'claim' &&
+      (event.targetKey === entry.targetKey || event.legacyTargetKeys?.includes(entry.targetKey)),
+    );
+    if (latest && latest.id !== entry.eventId) continue;
     if (entry.decision === 'reject' || entry.decision === 'mute') {
       rejectedKeys.add(entry.targetKey);
       continue;
     }
     if (entry.decision !== 'accept' && entry.decision !== 'merge') continue;
-    const payload = findPayload(events, entry.targetKey);
-    if (!payload) continue;
-    accepted.push({ ...payload, claimKey: entry.targetKey, acceptedAt: entry.createdAt });
+    const acceptedPayload = findPayload(events, entry.targetKey);
+    if (!acceptedPayload) continue;
+    accepted.push({ ...acceptedPayload, claimKey: entry.targetKey, acceptedAt: entry.createdAt });
   }
 
   // 同一 claim 只保留一条，避免重复 accept 造成重复条目。
@@ -112,6 +121,7 @@ export interface ConflictClaimRef {
   startLine: number;
   endLine: number;
   provider: string;
+  legacyTargetKeys?: readonly string[];
 }
 
 export async function applyConflictDecision(options: {
@@ -122,6 +132,8 @@ export async function applyConflictDecision(options: {
   note?: string;
   store: ConflictIssuePort;
   append: (event: AdjudicationEvent) => Promise<void>;
+  /** 明确携带同一结论的旧键；由 core 保证 resolve 与单条裁决的迁移语义一致。 */
+  legacyTargetKeys?: readonly string[];
   /** resolve 时必填：胜方（接受并写入 payload）。 */
   winner?: ConflictClaimRef;
   /** resolve 时必填：全部成员（胜方以外的会被驳回）。 */
@@ -147,6 +159,7 @@ export async function applyConflictDecision(options: {
       note,
       evidenceSnapshotHash: `${winner.sourcePath}:${winner.startLine}:${winner.endLine}`,
       createdAt: now,
+      ...(options.legacyTargetKeys ? { legacyTargetKeys: [...options.legacyTargetKeys] } : {}),
       payload: {
         text: winner.text,
         sourcePath: winner.sourcePath,
@@ -166,6 +179,7 @@ export async function applyConflictDecision(options: {
         note,
         evidenceSnapshotHash: `${member.sourcePath}:${member.startLine}:${member.endLine}`,
         createdAt: now,
+        ...(member.legacyTargetKeys ? { legacyTargetKeys: [...member.legacyTargetKeys] } : {}),
       });
       rejected += 1;
     }

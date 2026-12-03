@@ -24,6 +24,7 @@ import {
   parseAdjudications,
 } from '@lintwiki/core/adjudication/jsonl';
 import { applyConflictDecision, foldClaimDecisions, isClaimRejected } from '@lintwiki/core/adjudication/claims';
+import { claimKeyCandidates } from '@lintwiki/core/claims/normalize';
 import { computeStoredConflicts } from '@lintwiki/core/claims/conflicts-db';
 import { SCHEMA_VERSION } from '@lintwiki/storage';
 import { buildMatchQuery } from '@lintwiki/core/search/tokenize';
@@ -479,6 +480,7 @@ async function adjudicateClaim(workspace: Workspace, body: unknown): Promise<Api
     note: request.note ?? '',
     evidenceSnapshotHash: `${target.sourcePath}:${target.startLine}:${target.endLine}`,
     createdAt: new Date().toISOString(),
+    legacyTargetKeys: claimKeyCandidates(target).slice(1),
     ...(request.decision === 'accept'
       ? {
           payload: {
@@ -535,6 +537,7 @@ async function adjudicateConflict(workspace: Workspace, body: unknown): Promise<
     append: (item) => appendAdjudicationToFile(adjudicationPath(workspace), item),
     winner: {
       claimKey: winner.claimKey,
+      legacyTargetKeys: claimKeyCandidates(winner).slice(1),
       text: winner.text,
       sourcePath: winner.sourcePath,
       startLine: winner.startLine,
@@ -543,6 +546,7 @@ async function adjudicateConflict(workspace: Workspace, body: unknown): Promise<
     },
     members: target.claims.map((claim) => ({
       claimKey: claim.claimKey,
+      legacyTargetKeys: claimKeyCandidates(records.get(claim.claimKey)!).slice(1),
       text: claim.text,
       sourcePath: claim.sourcePath,
       startLine: claim.startLine,
