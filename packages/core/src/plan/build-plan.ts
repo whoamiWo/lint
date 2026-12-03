@@ -137,13 +137,17 @@ export async function buildPlan(options: BuildPlanOptions): Promise<CompilePlan>
     const acceptedClaims = acceptedForSource(file.path);
     const currentPage = known?.pageKey ? await store.getPage(known.pageKey) : undefined;
     const currentPageText = currentPage ? await readIfExists(join(wikiDir, currentPage.path)) : undefined;
+    const mapped = resolvePageKey({ relativePath: file.path, frontmatter: parseFrontmatter(await readFile(join(sourcesDir, file.path), 'utf8')).data, config });
+    const remapped = known !== undefined && ('pageKey' in mapped
+      ? known.pageKey !== null && known.pageKey !== mapped.pageKey
+      : known.pageKey !== null);
     const acceptedChanged = acceptedClaims.some((claim) => !currentPageText?.includes(claim.text));
     // 「已入库但从未生成过页面」也要算变化：
     // repairIndex 会给尚无对应页面的来源也写 pageKey，若只看 contentHash，
     // 预览会判「无变化」，页面永远生成不出来（doctor --recover 后、分批导入时都会碰到）。
     const neverGenerated = known !== undefined && known.pageKey !== null && currentPage === undefined;
     const changed =
-      known === undefined || known.contentHash !== file.contentHash || needsSynthesis || acceptedChanged || neverGenerated;
+      known === undefined || known.contentHash !== file.contentHash || needsSynthesis || acceptedChanged || neverGenerated || remapped;
     if (!changed) continue;
     changedSources.push({
       path: file.path,
