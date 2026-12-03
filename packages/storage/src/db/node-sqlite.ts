@@ -30,8 +30,8 @@ export class NodeSqliteDatabase implements DatabasePort {
     this.#db.exec(sql);
   }
 
-  runSync(sql: string, parameters: readonly unknown[] = []): void {
-    this.#db.prepare(sql).run(...(parameters as never[]));
+  runSync(sql: string, parameters: readonly unknown[] = []): { changes: number | bigint } {
+    return this.#db.prepare(sql).run(...(parameters as never[]));
   }
 
   getSync<T extends Record<string, unknown>>(sql: string, parameters: readonly unknown[] = []): T | undefined {

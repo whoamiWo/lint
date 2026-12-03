@@ -291,17 +291,19 @@ export class SqliteStore implements StorePort {
     claims: readonly ClaimRecord[],
     options: { replace?: boolean } = {},
   ): Promise<void> {
-    if (options.replace) {
-      // 以本次集合为准：条目文本变了、或被删了，旧记录必须一起清掉，否则候选列表和冲突检测会残留幽灵结论。
-      const keep = claims.map((claim) => claim.claimKey);
-      const placeholders = keep.map(() => '?').join(',');
-      const sql = keep.length === 0
-        ? 'DELETE FROM claims WHERE page_key = ? AND block_key = ?'
-        : `DELETE FROM claims WHERE page_key = ? AND block_key = ? AND claim_key NOT IN (${placeholders})`;
-      this.#db.runSync(sql, [pageKey, blockKey, ...keep]);
-    }
-    for (const claim of claims) {
-      this.#db.runSync(
+    this.#db.execSync('BEGIN IMMEDIATE');
+    try {
+      if (options.replace) {
+        // 删除与插入同一事务：中途失败不能把旧结论永久删掉。
+        const keep = claims.map((claim) => claim.claimKey);
+        const placeholders = keep.map(() => '?').join(',');
+        const sql = keep.length === 0
+          ? 'DELETE FROM claims WHERE page_key = ? AND block_key = ?'
+          : `DELETE FROM claims WHERE page_key = ? AND block_key = ? AND claim_key NOT IN (${placeholders})`;
+        this.#db.runSync(sql, [pageKey, blockKey, ...keep]);
+      }
+      for (const claim of claims) {
+        this.#db.runSync(
         `INSERT INTO claims(claim_key, page_key, block_key, text, source_path, start_line, end_line,
            provider, source_hash, confidence, created_at, subject, predicate, object)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -313,7 +315,12 @@ export class SqliteStore implements StorePort {
         [claim.claimKey, pageKey, blockKey, claim.text, claim.sourcePath, claim.startLine, claim.endLine,
           claim.provider, claim.sourceHash, claim.confidence, claim.createdAt,
           claim.subject, claim.predicate, claim.object],
-      );
+        );
+      }
+      this.#db.execSync('COMMIT');
+    } catch (error) {
+      this.#db.execSync('ROLLBACK');
+      throw error;
     }
   }
 
@@ -374,9 +381,16 @@ export class SqliteStore implements StorePort {
   }
 
   async rebuildSearchIndex(entries: readonly { pageKey: string; path: string; raw: string }[]): Promise<void> {
-    this.#db.execSync('DELETE FROM page_fts');
-    for (const entry of entries) {
-      this.#db.runSync('INSERT INTO page_fts(page_key, body, raw) VALUES (?, ?, ?)', [entry.pageKey, spaceCjk(entry.raw), entry.raw]);
+    this.#db.execSync('BEGIN IMMEDIATE');
+    try {
+      this.#db.execSync('DELETE FROM page_fts');
+      for (const entry of entries) {
+        this.#db.runSync('INSERT INTO page_fts(page_key, body, raw) VALUES (?, ?, ?)', [entry.pageKey, spaceCjk(entry.raw), entry.raw]);
+      }
+      this.#db.execSync('COMMIT');
+    } catch (error) {
+      this.#db.execSync('ROLLBACK');
+      throw error;
     }
   }
 
@@ -388,10 +402,15 @@ export class SqliteStore implements StorePort {
   }
 
   async finishRun(id: string, status: RunStatus, summary: Record<string, unknown>): Promise<void> {
-    this.#db.runSync(
+    const result = this.#db.runSync(
       'UPDATE runs SET finished_at = ?, status = ?, summary = ? WHERE id = ?',
       [new Date().toISOString(), status, JSON.stringify(summary), id],
     );
+    if (Number(result.changes) !== 1) {
+      throw new LintWikiError('DB_ERROR', {
+        detailMessage: '运行记录不存在，无法标记完成。', details: { runId: id },
+      });
+    }
   }
 
   async listRuns(limit = 50): Promise<RunSnapshot[]> {

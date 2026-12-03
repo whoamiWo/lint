@@ -1,7 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { buildPlan, type CompilePlan } from '@lintwiki/core/plan';
-import { parseConfig, type LintWikiConfig } from '@lintwiki/core';
+import { parseConfig, type LintWikiConfig, LintWikiError } from '@lintwiki/core';
 import type { StorePort } from '@lintwiki/core/ports/store';
 
 export async function loadConfigFromWorkspace(cwd: string): Promise<LintWikiConfig> {
@@ -15,7 +15,7 @@ export async function loadConfigFromWorkspace(cwd: string): Promise<LintWikiConf
     }
     throw error;
   }
-  return parseConfig(JSON.parse(raw) as unknown);
+  return parseConfig(parseJsonConfig(raw, path));
 }
 
 export interface PreviewCommandOptions {
@@ -24,6 +24,14 @@ export interface PreviewCommandOptions {
   json?: boolean;
   loadConfig?: (cwd: string) => Promise<LintWikiConfig>;
   out: (text: string) => void;
+}
+
+function parseJsonConfig(raw: string, path: string): unknown {
+  try {
+    return JSON.parse(raw) as unknown;
+  } catch (error) {
+    throw new LintWikiError('CONFIG_INVALID', { detailMessage: '配置文件不是合法 JSON。', details: { path, reason: String(error) } });
+  }
 }
 
 /** 人类可读摘要：说明"改多少、在哪、花多少"，不暴露内部结构。 */

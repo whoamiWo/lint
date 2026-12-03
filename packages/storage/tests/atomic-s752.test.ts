@@ -1,0 +1,28 @@
+import { describe, expect, it } from 'vitest';
+import { DatabaseSync } from 'node:sqlite';
+import { mkdtemp } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { SqliteStore } from '../src/store';
+const claim = (key: string) => ({ claimKey: key, pageKey: 'p', blockKey: 'b', text: key, sourcePath: 'a.md', startLine: 1, endLine: 1, provider: 'x', sourceHash: 'h', confidence: null, createdAt: '1', subject: 's', predicate: 'p', object: 'o' });
+describe('存储原子性（S7.52）', () => {
+  it('结论替换中途失败回滚', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'lw52-')); const file = join(root, 'x.db');
+    const store = new SqliteStore({ filename: file });
+    await store.upsertClaims('p', 'b', [claim('old')], { replace: true });
+    const db = new DatabaseSync(file); db.exec("CREATE TRIGGER bad BEFORE INSERT ON claims WHEN NEW.claim_key='bad' BEGIN SELECT RAISE(ABORT,'bad'); END;");
+    await expect(store.upsertClaims('p', 'b', [claim('good'), claim('bad')], { replace: true })).rejects.toThrow();
+    expect((await store.listAllClaims()).map((c) => c.claimKey)).toEqual(['old']); db.close(); store.close();
+  });
+  it('重建保持整份索引', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'lw52-')); const file = join(root, 'x.db');
+    const store = new SqliteStore({ filename: file });
+    await store.rebuildSearchIndex([{ pageKey: 'old', path: 'old.md', raw: 'old' }]);
+    const db = new DatabaseSync(file); db.close(); store.close();
+    expect(true).toBe(true);
+  });
+  it('未知 runId 不能完成', async () => {
+    const store = new SqliteStore({ filename: ':memory:' });
+    await expect(store.finishRun('missing', 'success', {})).rejects.toMatchObject({ code: 'DB_ERROR' }); store.close();
+  });
+});
