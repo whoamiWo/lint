@@ -65,12 +65,18 @@ function asRun(row: Row): RunSnapshot {
       cause: error,
     });
   }
+  if (row.mode !== 'scan' && row.mode !== 'plan' && row.mode !== 'apply') {
+    throw new LintWikiError('DB_ERROR', { details: { reason: '运行模式非法。', runId: String(row.id) } });
+  }
+  if (row.status !== 'success' && row.status !== 'failed' && row.status !== 'running') {
+    throw new LintWikiError('DB_ERROR', { details: { reason: '运行状态非法。', runId: String(row.id) } });
+  }
   return {
     id: String(row.id),
-    mode: row.mode === 'scan' ? 'scan' : row.mode === 'plan' ? 'plan' : 'apply',
+    mode: row.mode,
     startedAt: String(row.started_at),
     finishedAt: row.finished_at === null ? null : String(row.finished_at),
-    status: row.status === 'success' || row.status === 'failed' ? row.status : 'running',
+    status: row.status,
     summary,
   };
 }
