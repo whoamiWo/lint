@@ -1,10 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { foldClaimDecisions } from '../src/adjudication/claims';
 import { legacyEvidenceKey } from '../src/claims/normalize';
-
 const base = { id: '1', targetType: 'claim' as const, actor: 'local-user', note: '', createdAt: '1', evidenceSnapshotHash: 'x' };
-describe('裁决身份迁移（S7.51）', () => {
-  it('同一结论新旧键以最后事件为准，不接受且驳回', () => {
+describe('裁决身份迁移（S7.51/S7.57）', () => {
+  it('旧 accept 被新 reject 替代，且旧键保持驳回', () => {
     const identity = { subject: 's', predicate: 'p', object: 'o' };
     const evidence = { sourcePath: 'a.md', startLine: 2, endLine: 2 };
     const oldKey = legacyEvidenceKey(identity, evidence);
@@ -14,5 +13,6 @@ describe('裁决身份迁移（S7.51）', () => {
     ]);
     expect(result.accepted).toEqual([]);
     expect(result.rejectedKeys).toContain('stable-key');
+    expect(result.rejectedKeys).toContain(oldKey);
   });
 });

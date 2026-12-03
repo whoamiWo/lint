@@ -14,6 +14,7 @@ export interface AcceptedClaim extends ClaimPayload {
 export interface ClaimDecisionSummary {
   accepted: AcceptedClaim[];
   rejectedKeys: Set<string>;
+  acceptedKeys: Set<string>;
 }
 
 /**
@@ -23,6 +24,7 @@ export interface ClaimDecisionSummary {
 export function foldClaimDecisions(events: readonly AdjudicationEvent[]): ClaimDecisionSummary {
   const folded = foldAdjudications(events);
   const accepted: AcceptedClaim[] = [];
+  const acceptedKeys = new Set<string>();
   const rejectedKeys = new Set<string>();
 
   for (const [key, entry] of folded) {
@@ -34,7 +36,10 @@ export function foldClaimDecisions(events: readonly AdjudicationEvent[]): ClaimD
       event.targetType === 'claim' &&
       (event.targetKey === entry.targetKey || event.legacyTargetKeys?.includes(entry.targetKey)),
     );
-    if (latest && latest.id !== entry.eventId) continue;
+    if (latest && latest.id !== entry.eventId) {
+      rejectedKeys.add(entry.targetKey);
+      continue;
+    }
     if (entry.decision === 'reject' || entry.decision === 'mute') {
       rejectedKeys.add(entry.targetKey);
       continue;
@@ -43,12 +48,13 @@ export function foldClaimDecisions(events: readonly AdjudicationEvent[]): ClaimD
     const acceptedPayload = findPayload(events, entry.targetKey);
     if (!acceptedPayload) continue;
     accepted.push({ ...acceptedPayload, claimKey: entry.targetKey, acceptedAt: entry.createdAt });
+    acceptedKeys.add(entry.targetKey);
   }
 
   // 同一 claim 只保留一条，避免重复 accept 造成重复条目。
   const unique = new Map<string, AcceptedClaim>();
   for (const claim of accepted) unique.set(claim.claimKey, claim);
-  return { accepted: [...unique.values()], rejectedKeys };
+  return { accepted: [...unique.values()], rejectedKeys, acceptedKeys };
 }
 
 /**

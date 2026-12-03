@@ -76,7 +76,10 @@ function asRun(row: Row): RunSnapshot {
 }
 
 function asPlan(row: Row): PersistedPlan {
-  const status = row.status === 'applied' || row.status === 'stale' ? row.status : 'planned';
+  if (row.status !== 'applied' && row.status !== 'stale' && row.status !== 'planned') {
+    throw new LintWikiError('DB_ERROR', { details: { reason: '计划状态非法。', status: String(row.status) } });
+  }
+  const status = row.status;
   return {
     id: String(row.id),
     createdAt: String(row.created_at),
@@ -368,10 +371,15 @@ export class SqliteStore implements StorePort {
         details: { limit: String(limit) },
       });
     }
-    const rows = this.#db.allSync<Row>(
+    let rows: Row[];
+    try {
+      rows = this.#db.allSync<Row>(
       'SELECT page_fts.page_key, pages.path, page_fts.raw, bm25(page_fts) AS score FROM page_fts JOIN pages ON pages.page_key = page_fts.page_key WHERE page_fts MATCH ? ORDER BY score, page_fts.rowid LIMIT ?',
       [matchQuery, Math.min(limit, 200)],
     );
+    } catch (error) {
+      throw new LintWikiError('DB_ERROR', { cause: error, detailMessage: '搜索索引不可用，请运行 lintwiki doctor --repair-index 后重试。' });
+    }
     return rows.map((row) => ({
       pageKey: String(row.page_key),
       path: String(row.path),
