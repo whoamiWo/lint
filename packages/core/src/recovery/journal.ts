@@ -166,7 +166,14 @@ export async function readJournal(root: string, runId: string): Promise<JournalR
     return { kind: 'corrupt', reason: error instanceof Error ? error.message : '读取失败' };
   }
   try {
-    return { kind: 'ok', journal: JSON.parse(raw) as RecoveryJournal };
+    const value = JSON.parse(raw) as Partial<RecoveryJournal>;
+    if (!value || typeof value.runId !== 'string' || typeof value.planId !== 'string' ||
+      !['writing', 'indexed', 'completed', 'failed_recoverable', 'recovered'].includes(value.status ?? '') ||
+      !Array.isArray(value.files) || value.files.some((file) => !file || typeof file.path !== 'string' ||
+        typeof file.afterHash !== 'string' || !['pending', 'written', 'failed'].includes(file.writeStatus))) {
+      return { kind: 'corrupt', reason: 'journal 缺少必要字段或文件记录格式错误' };
+    }
+    return { kind: 'ok', journal: value as RecoveryJournal };
   } catch (error) {
     return { kind: 'corrupt', reason: error instanceof Error ? error.message : 'JSON 解析失败' };
   }
