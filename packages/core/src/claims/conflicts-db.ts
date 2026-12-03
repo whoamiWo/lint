@@ -67,8 +67,13 @@ export function computeStoredConflicts(
       subject: group.subject,
       predicate: group.predicate,
       reason: '同一主题和关系出现互不相同的结论，需人工裁决。',
-      claims: group.claims
-        .slice()
+      claims: Object.values(group.claims.reduce<Record<string, ClaimRecord>>((unique, claim) => {
+        const key = claim.object.trim().toLowerCase();
+        const previous = unique[key];
+        if (!previous || claim.startLine < previous.startLine ||
+          (claim.startLine === previous.startLine && claim.claimKey < previous.claimKey)) unique[key] = claim;
+        return unique;
+      }, {}))
         .sort((a, b) => (a.startLine - b.startLine) || a.claimKey.localeCompare(b.claimKey))
         .map((claim) => ({
           claimKey: claim.claimKey,

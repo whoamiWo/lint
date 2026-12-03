@@ -93,6 +93,16 @@ describe('冲突计算', () => {
     await store.close();
   });
 
+  it('同一对象的多条证据不重复参与冲突', async () => {
+    const { root } = await workspace();
+    const store = new SqliteStore({ filename: join(root, '.lintwiki', 'index.sqlite') });
+    await persistNormalizedClaims({ store, pageKey: 'a', sourceContent: '', claims: { claims: [claim('A', 'a1'), claim('a', 'a2'), claim('B', 'b')], dropped: [] }, provenance: PROVENANCE, usage: { inputTokens: 1, outputTokens: 1, estimatedCostUsd: 0 } });
+    const conflict = computeStoredConflicts(await store.listAllClaims())[0];
+    expect(conflict?.claims.map((claim) => claim.object).sort()).toEqual(['A', 'B']);
+    expect(conflict?.claims.map((claim) => claim.claimKey)).toContain('a1');
+    await store.close();
+  });
+
   it('恢复出来的空三元组不参与分组', async () => {
     const { root } = await workspace();
     const store = new SqliteStore({ filename: join(root, '.lintwiki', 'index.sqlite') });
