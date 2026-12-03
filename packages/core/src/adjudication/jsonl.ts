@@ -17,8 +17,15 @@ export function parseAdjudications(content: string): AdjudicationEvent[] {
     const trimmed = line.trim();
     if (trimmed.length === 0) continue;
     try {
-      const parsed = JSON.parse(trimmed) as AdjudicationEvent;
-      if (typeof parsed.targetKey === 'string' && typeof parsed.decision === 'string') events.push(parsed);
+      const parsed = JSON.parse(trimmed) as Partial<AdjudicationEvent>;
+      const targetType = parsed.targetType;
+      const decision = parsed.decision;
+      if ((targetType !== 'issue' && targetType !== 'claim' && targetType !== 'conflict')
+        || typeof parsed.targetKey !== 'string' || parsed.targetKey.length === 0
+        || (decision !== 'accept' && decision !== 'reject' && decision !== 'merge' && decision !== 'defer' && decision !== 'mute' && decision !== 'resolve')
+        || typeof parsed.id !== 'string' || typeof parsed.actor !== 'string' || typeof parsed.note !== 'string'
+        || typeof parsed.evidenceSnapshotHash !== 'string' || typeof parsed.createdAt !== 'string') continue;
+      events.push(parsed as AdjudicationEvent);
     } catch {
       // 单行损坏不应导致整份裁决历史不可用。
     }
