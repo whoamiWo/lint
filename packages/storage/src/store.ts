@@ -96,6 +96,10 @@ function asPlan(row: Row): PersistedPlan {
 }
 
 function asIssue(row: Row): LintIssueRecord {
+  const line = Number(row.line);
+  if (!Number.isSafeInteger(line) || line < 1) {
+    throw new LintWikiError('DB_ERROR', { details: { reason: '问题行号非法。', issueId: String(row.id) } });
+  }
   const severity = row.severity === 'error' || row.severity === 'warning' ? row.severity : 'info';
   const status: LintIssueStatus =
     row.status === 'muted' || row.status === 'resolved' ? row.status : 'open';
@@ -108,7 +112,7 @@ function asIssue(row: Row): LintIssueRecord {
     pageKey: String(row.page_key),
     blockKey: row.block_key === null ? null : String(row.block_key),
     sourcePath: row.source_path === null ? null : String(row.source_path),
-    line: Number(row.line),
+    line,
     message: String(row.message),
     hint: String(row.hint),
     evidence: String(row.evidence),
