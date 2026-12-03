@@ -159,6 +159,8 @@ export interface StorePort {
    * 候选抽取按来源逐个收敛；不提供时 persist 退化为追加语义。
    */
   deleteClaimsBySource?(pageKey: string, blockKey: string, sourcePath: string): Promise<void>;
+  /** 原子收敛某来源的候选：删除与插入必须同事务，失败保留旧记录。 */
+  replaceClaimsForSource?(pageKey: string, blockKey: string, sourcePath: string, claims: readonly ClaimRecord[]): Promise<void>;
   /** 增量写入或覆盖单个页面的全文索引。 */
   indexPageText(pageKey: string, path: string, raw: string): Promise<void>;
   /** 按 FTS5 MATCH 表达式检索，返回按相关度排序的页面。 */

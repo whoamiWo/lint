@@ -44,8 +44,16 @@ export async function persistNormalizedClaims(options: {
   // 但真正的新增/删除必须同步反映——旧的追加语义会让同一来源的记录无限叠加，
   // 已驳回的结论也会跟着复活。
   const sourcePath = options.sourcePath ?? (options.claims.claims.length > 0 ? primaryEvidence(options.claims.claims[0]!)?.sourcePath : undefined);
-  if (sourcePath !== undefined) await options.store.deleteClaimsBySource?.(options.pageKey, 'claims', sourcePath);
-  await options.store.upsertClaims(options.pageKey, 'claims', claimRecords);
+  if (sourcePath !== undefined) {
+    if (options.store.replaceClaimsForSource) {
+      await options.store.replaceClaimsForSource(options.pageKey, 'claims', sourcePath, claimRecords);
+    } else {
+      await options.store.deleteClaimsBySource?.(options.pageKey, 'claims', sourcePath);
+      await options.store.upsertClaims(options.pageKey, 'claims', claimRecords);
+    }
+  } else {
+    await options.store.upsertClaims(options.pageKey, 'claims', claimRecords);
+  }
   const provenance: BlockProvenanceRecord = {
     pageKey: options.pageKey,
     blockKey: 'claims',

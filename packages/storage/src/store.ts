@@ -327,6 +327,37 @@ export class SqliteStore implements StorePort {
     }
   }
 
+  async replaceClaimsForSource(
+    pageKey: string,
+    blockKey: string,
+    sourcePath: string,
+    claims: readonly ClaimRecord[],
+  ): Promise<void> {
+    this.#db.execSync('BEGIN IMMEDIATE');
+    try {
+      await this.deleteClaimsBySource(pageKey, blockKey, sourcePath);
+      for (const claim of claims) {
+        this.#db.runSync(
+          `INSERT INTO claims(claim_key, page_key, block_key, text, source_path, start_line, end_line,
+             provider, source_hash, confidence, created_at, subject, predicate, object)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+           ON CONFLICT(claim_key) DO UPDATE SET page_key=excluded.page_key, block_key=excluded.block_key,
+             text=excluded.text, source_path=excluded.source_path, start_line=excluded.start_line,
+             end_line=excluded.end_line, provider=excluded.provider, source_hash=excluded.source_hash,
+             confidence=excluded.confidence, created_at=excluded.created_at, subject=excluded.subject,
+             predicate=excluded.predicate, object=excluded.object`,
+          [claim.claimKey, pageKey, blockKey, claim.text, claim.sourcePath, claim.startLine, claim.endLine,
+            claim.provider, claim.sourceHash, claim.confidence, claim.createdAt,
+            claim.subject, claim.predicate, claim.object],
+        );
+      }
+      this.#db.execSync('COMMIT');
+    } catch (error) {
+      this.#db.execSync('ROLLBACK');
+      throw error;
+    }
+  }
+
   async deleteClaimsBySource(pageKey: string, blockKey: string, sourcePath: string): Promise<void> {
     this.#db.runSync('DELETE FROM claims WHERE page_key = ? AND block_key = ? AND source_path = ?', [
       pageKey,
