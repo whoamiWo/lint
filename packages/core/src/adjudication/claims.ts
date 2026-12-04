@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import type { AdjudicationEvent, ClaimPayload } from './types.js';
 import { evidenceSnapshotHash, foldAdjudications, parseAdjudications } from './jsonl.js';
@@ -149,8 +149,14 @@ export async function applyConflictDecision(options: {
   members?: readonly ConflictClaimRef[];
   now?: string;
 }): Promise<{ event: AdjudicationEvent; issueUpdated: boolean; rejected: number }> {
+  if (options.members !== undefined && new Set(options.members.map((member) => member.claimKey)).size !== options.members.length) {
+    throw new Error('冲突裁决成员列表包含重复结论。');
+  }
   const now = options.now ?? new Date().toISOString();
   const note = options.note ?? '';
+  const eventId = (role: string, key: string): string => createHash('sha256')
+    .update(['conflict', options.pageKey, options.conflictKey, options.decision, role, key].join('\0'))
+    .digest('hex');
   let rejected = 0;
 
   // 1) 成员裁决：接受胜方（带 payload，可重建条目）、驳回其余成员。
@@ -159,11 +165,18 @@ export async function applyConflictDecision(options: {
       throw new Error('冲突裁决缺少胜方或成员列表。');
     }
     const winner = options.winner;
+    if (new Set(options.members.map((member) => member.claimKey)).size !== options.members.length) {
+      throw new Error('冲突裁决成员列表包含重复结论。');
+    }
     if (!options.members.some((member) => member.claimKey === winner.claimKey)) {
       throw new Error('冲突裁决胜方不属于成员列表。');
     }
-    await options.append({
-      id: randomUUID(),
+    if (new Set(options.members.map((member) => member.claimKey)).size !== options.members.length) {
+      throw new Error('冲突裁决成员列表包含重复结论。');
+    }
+    const claimEvents: AdjudicationEvent[] = [];
+    claimEvents.push({
+      id: eventId('winner', winner.claimKey),
       targetType: 'claim',
       targetKey: winner.claimKey,
       decision: 'accept',
@@ -182,8 +195,8 @@ export async function applyConflictDecision(options: {
     });
     for (const member of options.members) {
       if (member.claimKey === winner.claimKey) continue;
-      await options.append({
-        id: randomUUID(),
+      claimEvents.push({
+        id: eventId('member', member.claimKey),
         targetType: 'claim',
         targetKey: member.claimKey,
         decision: 'reject',
@@ -195,6 +208,7 @@ export async function applyConflictDecision(options: {
       });
       rejected += 1;
     }
+    for (const event of claimEvents) await options.append(event);
   }
 
   // 2) 问题收口：同一页、证据里带这个冲突键的 CLAIM_CONFLICT。
@@ -207,7 +221,7 @@ export async function applyConflictDecision(options: {
   );
 
   const event: AdjudicationEvent = {
-    id: randomUUID(),
+    id: eventId('issue', issue?.fingerprint ?? options.conflictKey),
     targetType: 'issue',
     targetKey: issue?.fingerprint ?? options.conflictKey,
     decision: options.decision === 'dismiss' ? 'mute' : options.decision === 'reopen' ? 'defer' : 'resolve',
