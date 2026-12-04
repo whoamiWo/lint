@@ -1,5 +1,6 @@
 import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
+import { isWithinPath } from '../fs/path-guard.js';
 import { randomUUID } from 'node:crypto';
 import { LintWikiError } from '../errors/codes.js';
 
@@ -171,6 +172,7 @@ export async function readJournal(root: string, runId: string): Promise<JournalR
       !['writing', 'indexed', 'completed', 'failed_recoverable', 'recovered'].includes(value.status ?? '') ||
       typeof value.startedAt !== 'string' || typeof value.updatedAt !== 'string' ||
       !Array.isArray(value.files) || value.files.some((file) => !file || typeof file.path !== 'string' ||
+        !isWithinPath(join(root, 'wiki'), resolve(root, 'wiki', file.path)) ||
         typeof file.afterHash !== 'string' || !['pending', 'written', 'failed'].includes(file.writeStatus))) {
       return { kind: 'corrupt', reason: 'journal 缺少必要字段或文件记录格式错误' };
     }

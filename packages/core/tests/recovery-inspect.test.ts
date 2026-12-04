@@ -161,7 +161,7 @@ describe('恢复检查 inspectRecovery', () => {
     await markFailed(root, 'r7', '可疑路径');
 
     const report = await inspectRecovery(root, { runId: 'r7', hashOf: () => 'H' });
-    expect(report.status).toBe('failed_unsafe');
-    expect(report.blockers.join(' ')).toContain('路径');
+    expect(report.status).toBe('corrupt-journal');
+    expect(report.blockers.join(' ')).toContain('损坏');
   });
 });
