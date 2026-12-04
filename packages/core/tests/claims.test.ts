@@ -77,6 +77,18 @@ describe('候选主张归一化', () => {
     expect(result.dropped[0]?.reason).toBe('INVALID_PATH');
   });
 
+  it('拒绝主证据之外携带的伪造引用', () => {
+    const result = normalizeClaims({
+      claims: [claim({ evidence: [
+        { sourcePath: 'a.md', startLine: 5, endLine: 5, quote: '十分钟过期。' },
+        { sourcePath: '../outside.md', startLine: 1, endLine: 1, quote: '伪造' },
+      ] })],
+      sourcePath: 'a.md', sourceContent: content, provenance,
+    });
+    expect(result.claims).toEqual([]);
+    expect(result.dropped[0]?.reason).toBe('INVALID_PATH');
+  });
+
   it('非法结构被单独计量，不导致整批失败', () => {
     const result = normalizeClaims({
       claims: [claim(), { subject: 1 }, claim({ subject: '鉴权' })],

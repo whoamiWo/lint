@@ -106,20 +106,18 @@ export function normalizeClaims(input: {
       continue;
     }
     const evidence = value.evidence.find((item) => item.sourcePath === input.sourcePath);
-    if (!evidence) {
-      dropped.push({ reason: 'INVALID_PATH', claim: candidate });
-      continue;
-    }
-    if (!validRelativePath(evidence.sourcePath)) {
+    if (!evidence || value.evidence.some((item) => !validRelativePath(item.sourcePath))) {
       dropped.push({ reason: 'INVALID_PATH', claim: candidate });
       continue;
     }
     const lineCount = splitLines(input.sourceContent).length;
-    if (evidence.startLine < 1 || evidence.endLine < evidence.startLine || evidence.endLine > lineCount) {
+    if (value.evidence.some((item) => item.sourcePath === input.sourcePath &&
+      (item.startLine < 1 || item.endLine < item.startLine || item.endLine > lineCount))) {
       dropped.push({ reason: 'INVALID_LINE', claim: candidate });
       continue;
     }
-    if (!quoteExists(input.sourceContent, evidence.quote, evidence.startLine, evidence.endLine)) {
+    if (value.evidence.some((item) => item.sourcePath === input.sourcePath &&
+      !quoteExists(input.sourceContent, item.quote, item.startLine, item.endLine))) {
       dropped.push({ reason: 'QUOTE_NOT_FOUND', claim: candidate });
       continue;
     }
