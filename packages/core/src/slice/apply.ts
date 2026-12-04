@@ -236,6 +236,13 @@ export async function applySlice(options: ApplySliceOptions): Promise<ApplySlice
 
       const contentChanged = current === undefined || nextContent !== current;
       if (contentChanged) {
+        await mkdir(dirname(pageAbsolute), { recursive: true });
+        if (!isRealPathWithin(wikiDir, dirname(pageAbsolute))) {
+          for (const member of ordered) {
+            if (member.changed) result.skipped.push({ path: member.file.path, reason: 'invalid_page_key' });
+          }
+          continue;
+        }
         await writeFileAtomic(pageAbsolute, nextContent);
         result.writtenFiles.push(pageRelative);
         if (current !== undefined) result.updatedPages.push(pageKey);
