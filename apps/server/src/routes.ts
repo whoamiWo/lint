@@ -255,7 +255,14 @@ async function adjudicate(workspace: Workspace, issueId: string, body: unknown):
   // 先提交状态，避免状态失败却提前写入裁决、重试被 mute 事件拦住。
 
   // 只追加，不整文件重写：避免两个请求并发时互相覆盖。
-  await appendAdjudicationToFile(path, event);
+  try {
+    await appendAdjudicationToFile(path, event);
+  } catch (error) {
+    // JSONL 是 plan 的裁决事实源；追加失败必须撤回 SQLite 投影，
+    // 否则 UI 显示已裁决而下一次 plan 仍看到未裁决，且同一请求无法重试。
+    await workspace.store.setIssueStatus(issueId, issue.status);
+    throw error;
+  }
 
   return ok({ ok: true, event, status: DECISION_TO_STATUS[request.decision] });
 }
