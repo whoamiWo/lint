@@ -37,6 +37,14 @@ describe('claims API', () => {
     expect(Array.isArray(result.body)).toBe(true);
   });
 
+  it('claimKey 必须是字符串', async () => {
+    const ws = await workspace();
+    const result = await handleApi(ws, {
+      method: 'POST', path: '/api/claims/adjudicate', body: { claimKey: { nested: true }, decision: 'accept' },
+    });
+    expect(result).toMatchObject({ status: 400, body: { code: 'CONFIG_INVALID', details: { field: 'claimKey' } } });
+  });
+
   it('未知 claimKey 返回 404', async () => {
     const ws = await workspace();
     const result = await handleApi(ws, {
