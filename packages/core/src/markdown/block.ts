@@ -44,7 +44,7 @@ const END_MARKER = /^\s*<!--\s*wiki:auto:end\b([^>]*)-->\s*$/;
 /** 4 空格或 tab 开头：可能是缩进代码块（需结合前一行是否为空判断）。 */
 const INDENTED_CODE = /^(?: {4}|\t)/;
 const KEY_ATTRIBUTE = /(?:^|\s)key\s*=\s*(?:"([^"]+)"|'([^']+)'|([^\s]+))/;
-const FENCE_OPEN = /^\s*(`{3,}|~{3,})/;
+const FENCE_OPEN = /^ {0,3}(`{3,}|~{3,})/;
 
 function markerKey(attributes: string): string | undefined {
   const match = KEY_ATTRIBUTE.exec(attributes);

@@ -106,6 +106,26 @@ describe('Markdown 自动区块契约', () => {
     expect(result.blocks.map((block) => block.key)).toEqual(['real']);
   });
 
+  it('缩进代码里的伪 fence 不会吞掉后续真实区块', () => {
+    for (const indent of ['    ', '\t']) {
+      const raw = [
+        '示例：',
+        '',
+        `${indent}\`\`\`md`,
+        `${indent}${start('fake')}`,
+        `${indent}${end('fake')}`,
+        '',
+        start('real'),
+        '真内容',
+        end('real'),
+      ].join('\n');
+      const result = parseBlocks(raw);
+      expect(result.errors).toEqual([]);
+      expect(result.blocks.map((block) => block.key)).toEqual(['real']);
+      expect(result.blocks[0]?.startLine).toBe(7);
+    }
+  });
+
   it('忽略 tilde fenced code block 内的伪标记', () => {
     const raw = ['~~~md', start('fake'), end('fake'), '~~~', start('real'), end('real')].join('\n');
     expect(parseBlocks(raw).blocks.map((block) => block.key)).toEqual(['real']);
