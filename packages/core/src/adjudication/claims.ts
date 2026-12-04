@@ -37,7 +37,9 @@ export function foldClaimDecisions(events: readonly AdjudicationEvent[]): ClaimD
       (event.targetKey === entry.targetKey || event.legacyTargetKeys?.includes(entry.targetKey)),
     );
     if (latest && latest.id !== entry.eventId) {
-      rejectedKeys.add(entry.targetKey);
+      if (latest.decision === 'reject' || latest.decision === 'mute') {
+        rejectedKeys.add(entry.targetKey);
+      }
       continue;
     }
     if (entry.decision === 'reject' || entry.decision === 'mute') {

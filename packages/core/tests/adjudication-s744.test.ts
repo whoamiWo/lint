@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { appendAdjudicationToFile } from '../src/adjudication/append';
-import { applyConflictDecision, isClaimRejected, readClaimDecisions } from '../src/adjudication/claims';
+import { applyConflictDecision, foldClaimDecisions, isClaimRejected, readClaimDecisions } from '../src/adjudication/claims';
 import { parseAdjudications } from '../src/adjudication/jsonl';
 import type { AdjudicationEvent } from '../src/adjudication/types';
 import { detectConflicts } from '../src/claims/conflict';
@@ -35,7 +35,7 @@ function rawClaim(startLine: number) {
   };
 }
 
-function event(targetKey: string, decision: 'accept' | 'reject'): AdjudicationEvent {
+function event(targetKey: string, decision: 'accept' | 'reject' | 'defer'): AdjudicationEvent {
   return {
     id: `e-${decision}`, targetType: 'claim', targetKey, decision, actor: 'local-user', note: '',
     evidenceSnapshotHash: 'notes/a.md:3:3', createdAt: '2026-01-01T00:00:00.000Z',
@@ -88,6 +88,19 @@ describe('claimKey 与裁决的行号漂移（S7.44）', () => {
     const decisions = readClaimDecisions(`${JSON.stringify(accepted)}\n${JSON.stringify(rejected)}\n`);
     expect(decisions.accepted).toEqual([]);
     expect(decisions.rejectedKeys.has(oldKey)).toBe(true);
+  });
+
+  it('非终态 defer 不把旧别名误标为驳回', () => {
+    const oldKey = 'old-key';
+    const newKey = 'new-key';
+    const payload = { text: '结论', sourcePath: 'a.md', startLine: 1, endLine: 1, provider: 'local' };
+    const events = [
+      { ...event(oldKey, 'accept'), id: '1', createdAt: '1', payload },
+      { ...event(oldKey, 'defer'), id: '2', createdAt: '2' },
+      { ...event(newKey, 'accept'), id: '3', createdAt: '3', legacyTargetKeys: [oldKey], payload },
+    ];
+    const decisions = foldClaimDecisions(events);
+    expect(decisions.rejectedKeys.has(oldKey)).toBe(false);
   });
 
   it('旧键 accept 后稳定键 reject，旧别名不得再渲染', () => {
