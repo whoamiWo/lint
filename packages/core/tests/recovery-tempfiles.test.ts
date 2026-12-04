@@ -1,11 +1,11 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { existsSync } from 'node:fs';
-import { mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createJournal, markFailed } from '../src/recovery/journal';
 import { inspectRecovery } from '../src/recovery/inspect';
-import { cleanupTempFiles } from '../src/recovery/temp-files';
+import { cleanupTempFiles, findTempFiles } from '../src/recovery/temp-files';
 
 const directories: string[] = [];
 afterEach(async () => {
@@ -79,6 +79,18 @@ describe('残留临时文件', () => {
 
     expect(await cleanupTempFiles(root)).toBe(0);
     expect(await readdir(join(root, 'wiki'))).toEqual(['a.md.lintwiki-tmp-123', 'notes.lintwiki-tmp-backup.txt', 'topics']);
+  });
+
+  it('Wiki 内目录 junction 不导致清理外部文件', async () => {
+    const root = await setup();
+    const outside = await mkdtemp(join(tmpdir(), 'lintwiki-temp-outside-'));
+    directories.push(outside);
+    const name = 'a.md.lintwiki-tmp-00000000-0000-4000-8000-000000000000';
+    await writeFile(join(outside, name), 'user data');
+    await symlink(outside, join(root, 'wiki', 'linked'), 'junction');
+    expect(await findTempFiles(root, join(root, 'wiki'))).toEqual([]);
+    expect(await cleanupTempFiles(root, join(root, 'wiki'))).toBe(0);
+    expect(await readdir(outside)).toEqual([name]);
   });
 
   it('没有临时文件时返回 0，不报错', async () => {

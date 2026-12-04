@@ -1,6 +1,7 @@
 import { existsSync } from 'node:fs';
 import { readdir, rm, stat } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
+import { isRealPathWithin } from '../fs/path-guard.js';
 
 /** 只允许 writeFileAtomic 实际生成的 `<目标>.lintwiki-tmp-<UUID>` 命名。 */
 const TEMP_FILE = /\.lintwiki-tmp-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -15,10 +16,10 @@ export async function findTempFiles(root: string, wikiDir?: string): Promise<str
     for (const entry of await readdir(directory, { withFileTypes: true })) {
       const target = join(directory, entry.name);
       if (entry.isDirectory()) {
-        await walk(target);
+        if (isRealPathWithin(wikiRoot, target)) await walk(target);
         continue;
       }
-      if (TEMP_FILE.test(entry.name)) result.push(target);
+      if (TEMP_FILE.test(entry.name) && isRealPathWithin(wikiRoot, target)) result.push(target);
     }
   }
 
