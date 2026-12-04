@@ -35,6 +35,15 @@ describe('JSONL 原子追加', () => {
     expect(parseAdjudications(await readFile(path, 'utf8'))).toHaveLength(1);
   });
 
+  it('同 ID 不同内容拒绝覆盖，不伪装幂等成功', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'lintwiki-append-'));
+    directories.push(root);
+    const path = join(root, 'adjudications.jsonl');
+    await appendAdjudicationToFile(path, event(1));
+    await expect(appendAdjudicationToFile(path, { ...event(1), note: 'changed' })).rejects.toThrow('内容冲突');
+    expect(parseAdjudications(await readFile(path, 'utf8'))).toHaveLength(1);
+  });
+
   it('并发追加 50 条事件不丢失、不覆盖', async () => {
     const root = await mkdtemp(join(tmpdir(), 'lintwiki-append-'));
     directories.push(root);

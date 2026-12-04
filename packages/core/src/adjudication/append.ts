@@ -136,8 +136,16 @@ export async function appendAdjudicationToFile(
       if (!line.trim()) continue;
       try {
         const parsed = JSON.parse(line) as { id?: unknown };
-        if (parsed.id === event.id) return;
-      } catch {
+        if (parsed.id === event.id) {
+          // 同 ID 只能代表同一事件。稳定冲突 ID 的重试可幂等返回，
+          // 但同 ID 不同内容表示裁决身份碰撞，不能悄悄忽略。
+          if (JSON.stringify(parsed) !== JSON.stringify(event)) {
+            throw new Error(`裁决事件 ID 内容冲突：${event.id}`);
+          }
+          return;
+        }
+      } catch (error) {
+        if (error instanceof Error && error.message.startsWith('裁决事件 ID 内容冲突')) throw error;
         // 保留损坏行；lastByte 会先补换行，避免新事件被粘进去。
       }
     }
