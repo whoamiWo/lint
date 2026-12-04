@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import type { LintIssueDraft } from '../lint/engine.js';
 import type { AdjudicationEvent } from './types.js';
+import { isAbsolute } from 'node:path';
 
 /**
  * 裁决真源：追加只写的 JSONL。
@@ -41,6 +42,8 @@ function validClaimPayload(payload: AdjudicationEvent['payload']): boolean {
   if (typeof payload !== 'object' || payload === null) return false;
   return typeof payload.text === 'string' && payload.text.length > 0 &&
     typeof payload.sourcePath === 'string' && payload.sourcePath.length > 0 &&
+    !isAbsolute(payload.sourcePath) && !/^[A-Za-z]:/.test(payload.sourcePath) &&
+    !payload.sourcePath.split(/[\\/]/).includes('..') &&
     Number.isSafeInteger(payload.startLine) && payload.startLine >= 1 &&
     Number.isSafeInteger(payload.endLine) && payload.endLine >= payload.startLine &&
     (payload.provider === undefined || typeof payload.provider === 'string') &&

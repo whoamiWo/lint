@@ -65,6 +65,10 @@ describe('裁决事件 JSONL', () => {
       payload: { ...valid, endLine: 0 },
     }))}\n`)).toEqual([]);
     expect(parseAdjudications(`${JSON.stringify(event({
+      targetType: 'claim', decision: 'accept',
+      payload: { ...valid, sourcePath: '../outside.md' },
+    }))}\n`)).toEqual([]);
+    expect(parseAdjudications(`${JSON.stringify(event({
       targetType: 'claim', decision: 'accept', payload: valid,
     }))}\n`)).toHaveLength(1);
   });
