@@ -116,6 +116,17 @@ describe('已接受候选的渲染保真', () => {
     expect(line).toBe('- 候选条目没句号（来源：`a.md:20` · 已接受）\n');
   });
 
+  it('跨行已接受文本规范化为单行，可重建索引', async () => {
+    const { renderAcceptedClaim } = await import('../src/adjudication/claims');
+    const { parseSourceAnnotation } = await import('../src/markdown/source-ref');
+    const line = renderAcceptedClaim({
+      claimKey: 'multiline', text: '第一行\n第二行', sourcePath: 'a.md', startLine: 1, endLine: 2,
+      provider: 'local-deterministic', acceptedAt: '2026-01-01T00:00:00.000Z',
+    });
+    expect(line).toBe('- 第一行 第二行（来源：`a.md:1` · 已接受）\n');
+    expect(parseSourceAnnotation(line.trimEnd())?.text).toBe('第一行 第二行');
+  });
+
   it('apply 后重建索引，条目文本与已接受候选一致', async () => {
     const root = await workspace('- 使用 Redis 缓存。\n');
     const config = parseConfig({ sources: 'sources', wiki: 'wiki', pageMapping: { strategy: 'directory' } });

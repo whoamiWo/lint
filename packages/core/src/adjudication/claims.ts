@@ -102,7 +102,8 @@ export function readClaimDecisions(content: string): ClaimDecisionSummary {
 export function renderAcceptedClaim(claim: AcceptedClaim): string {
   // 与 renderEntries 同一套编码：反引号路径、] / | 转义都要能 round-trip，
   // 否则重建索引时这条已接受结论会被漏掉（claimKey 对不上）。
-  return `- ${claim.text}（来源：${encodeCodeSpan(`${claim.sourcePath}:${claim.startLine}`)} · 已接受）\n`;
+  const text = claim.text.replace(/\s*\r?\n\s*/g, ' ');
+  return `- ${text}（来源：${encodeCodeSpan(`${claim.sourcePath}:${claim.startLine}`)} · 已接受）\n`;
 }
 
 export type ConflictDecision = 'resolve' | 'dismiss' | 'reopen';
