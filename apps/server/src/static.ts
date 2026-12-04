@@ -1,7 +1,7 @@
 import { readFile, stat } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { extname, join, normalize, resolve } from 'node:path';
-import { isWithinPath } from '@lintwiki/core/fs/path-guard';
+import { isRealPathWithin, isWithinPath } from '@lintwiki/core/fs/path-guard';
 
 export interface StaticOptions {
   /** Web 构建产物目录；不存在时不提供静态资源。 */
@@ -51,6 +51,9 @@ export async function serveStatic(root: string, pathname: string): Promise<{ sta
     path = join(rootAbsolute, 'index.html');
     if (!(await regularFile(path))) return undefined;
   }
+
+  // 静态资源免口令，文件或目录链接不能把 Web 根目录外的内容暴露出来。
+  if (!isRealPathWithin(rootAbsolute, path)) return undefined;
 
   try {
     const body = await readFile(path);
