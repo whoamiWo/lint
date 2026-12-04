@@ -147,11 +147,15 @@ function asClaim(row: Row): ClaimRecord {
   if (!Number.isSafeInteger(startLine) || !Number.isSafeInteger(endLine) || startLine < 1 || endLine < startLine) {
     throw new LintWikiError('DB_ERROR', { details: { reason: '结论来源行号非法。', claimKey: String(row.claim_key) } });
   }
+  const confidence = row.confidence === null ? null : Number(row.confidence);
+  if (confidence !== null && (!Number.isFinite(confidence) || confidence < 0 || confidence > 1)) {
+    throw new LintWikiError('DB_ERROR', { details: { reason: '结论置信度非法。', claimKey: String(row.claim_key), confidence: String(row.confidence) } });
+  }
   return {
     claimKey: String(row.claim_key), pageKey: String(row.page_key), blockKey: String(row.block_key),
     text: String(row.text), sourcePath: String(row.source_path), startLine,
     endLine, provider: String(row.provider), sourceHash: String(row.source_hash),
-    confidence: row.confidence === null ? null : Number(row.confidence), createdAt: String(row.created_at),
+    confidence, createdAt: String(row.created_at),
     subject: String(row.subject ?? ''), predicate: String(row.predicate ?? ''), object: String(row.object ?? ''),
   };
 }
