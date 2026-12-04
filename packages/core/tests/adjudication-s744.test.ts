@@ -157,6 +157,33 @@ describe('冲突裁决的统一终态（S7.44）', () => {
     } finally { await store.close(); }
   });
 
+  it('重复成员在写事件前拒绝', async () => {
+    const root = tempRoot();
+    const store = new SqliteStore({ filename: join(root, '.lintwiki', 'index.sqlite') });
+    try {
+      const member = { claimKey: 'member', text: 'x', sourcePath: 'a.md', startLine: 1, endLine: 1, provider: 'x' };
+      await expect(applyConflictDecision({
+        events: [], pageKey: 'p', conflictKey: 'c', decision: 'resolve', store,
+        append: async () => { throw new Error('不应写入'); }, winner: member, members: [member, member],
+      })).rejects.toThrow('重复结论');
+    } finally { await store.close(); }
+  });
+
+  it('同一冲突重试复用事件 ID，缺失事件可幂等补齐', async () => {
+    const root = tempRoot();
+    const store = new SqliteStore({ filename: join(root, '.lintwiki', 'index.sqlite') });
+    try {
+      const member = (key: string) => ({ claimKey: key, text: key, sourcePath: 'a.md', startLine: 1, endLine: 1, provider: 'x' });
+      const options = {
+        events: [], pageKey: 'p', conflictKey: 'c', decision: 'resolve' as const, store,
+        winner: member('a'), members: [member('a'), member('b')],
+      };
+      const first = await applyConflictDecision({ ...options, append: async () => undefined });
+      const second = await applyConflictDecision({ ...options, append: async () => undefined });
+      expect(second.event.id).toBe(first.event.id);
+    } finally { await store.close(); }
+  });
+
   it('applyConflictDecision 同时写裁决事件、携带 note、并立即关闭对应问题', async () => {
     const root = tempRoot();
     const store = new SqliteStore({ filename: join(root, '.lintwiki', 'index.sqlite') });

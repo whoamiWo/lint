@@ -60,8 +60,11 @@ async function readIfExists(path: string): Promise<string | undefined> {
   }
 }
 
-async function writeFileAtomic(target: string, content: string): Promise<void> {
+async function writeFileAtomic(wikiDir: string, target: string, content: string): Promise<void> {
   await mkdir(dirname(target), { recursive: true });
+  if (!isRealPathWithin(wikiDir, dirname(target))) {
+    throw new LintWikiError('CONFIG_INVALID', { details: { path: target, reason: '目标目录越出 Wiki 根目录。' } });
+  }
   const temporary = `${target}.lintwiki-tmp-${randomUUID()}`;
   try {
     await writeFile(temporary, content, 'utf8');
@@ -214,7 +217,7 @@ async function runApplyPlan(input: RunApplyPlanInput): Promise<ApplyPlanResult> 
       if (!pageNeedsWrite(page)) continue;
       if (page.nextPageText === null) continue;
 
-      await writeFileAtomic(safePagePath(wikiDir, page), page.nextPageText);
+      await writeFileAtomic(wikiDir, safePagePath(wikiDir, page), page.nextPageText);
       writtenFiles.push(page.pagePath);
       if (writablePages.length > 0) await markFileWritten(baseDir, journalRunId, page.pagePath);
     }
