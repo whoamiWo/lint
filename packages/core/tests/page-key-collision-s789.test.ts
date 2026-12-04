@@ -46,6 +46,24 @@ describe('归一化 pageKey 冲突（S7.89）', () => {
     } finally { await store.close(); await rm(root, { recursive: true, force: true }); }
   });
 
+  it('buildPlan 拒绝来源符号链接越界', async () => {
+    vi.spyOn(scanModule, 'scanMarkdown').mockResolvedValueOnce([
+      { path: 'leak.md', contentHash: '1', size: 1, mtimeMs: 1 },
+    ]);
+    const root = await mkdtemp(join(tmpdir(), 'lintwiki-s801-'));
+    const outside = await mkdtemp(join(tmpdir(), 'lintwiki-s801-outside-'));
+    const store = new SqliteStore({ filename: join(root, '.lintwiki', 'index.sqlite') });
+    try {
+      await mkdir(join(root, 'sources'), { recursive: true });
+      await mkdir(join(root, 'wiki'), { recursive: true });
+      await writeFile(join(outside, 'secret.md'), '# secret\n');
+      const { symlink } = await import('node:fs/promises');
+      await symlink(join(outside, 'secret.md'), join(root, 'sources', 'leak.md'), 'file');
+      await expect(buildPlan({ config: parseConfig({ sources: 'sources', wiki: 'wiki' }), store, baseDir: root }))
+        .rejects.toMatchObject({ code: 'CONFIG_INVALID' });
+    } finally { await store.close(); await rm(root, { recursive: true, force: true }); await rm(outside, { recursive: true, force: true }); }
+  });
+
   it('repairIndex 拒绝 Wiki 符号链接文件读取站外内容', async () => {
     vi.spyOn(scanModule, 'scanMarkdown').mockResolvedValue([]).mockResolvedValueOnce([]).mockResolvedValueOnce([
       { path: 'leak.md', contentHash: '1', size: 1, mtimeMs: 1 },

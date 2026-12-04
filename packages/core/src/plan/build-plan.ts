@@ -9,6 +9,7 @@ import { LintWikiError } from '../errors/codes.js';
 import { scanMarkdown, sha256 } from '../markdown/scan.js';
 import { resolvePageKey } from '../mapping/page-key.js';
 import { assertUniquePageKeys } from '../mapping/wiki-files.js';
+import { isRealPathWithin } from '../fs/path-guard.js';
 import { renderEntries, renderPageSkeleton, renderSummary } from '../page/render.js';
 import type { StorePort } from '../ports/store.js';
 import { extractEntries } from '../synth/local-deterministic.js';
@@ -36,7 +37,10 @@ export interface BuildPlanOptions {
   now?: () => Date;
 }
 
-async function readIfExists(path: string): Promise<string | undefined> {
+async function readIfExists(path: string, parent?: string): Promise<string | undefined> {
+  if (parent !== undefined && !isRealPathWithin(parent, path)) {
+    throw new LintWikiError('CONFIG_INVALID', { detailMessage: '页面路径指向 Wiki 外。', details: { path } });
+  }
   try {
     return await readFile(path, 'utf8');
   } catch (error) {
@@ -158,7 +162,7 @@ export async function buildPlan(options: BuildPlanOptions): Promise<CompilePlan>
     const needsSynthesis = known !== undefined && known.pageKey === null;
     const acceptedClaims = acceptedForSource(file.path);
     const currentPage = known?.pageKey ? await store.getPage(known.pageKey) : undefined;
-    const currentPageText = currentPage ? await readIfExists(join(wikiDir, currentPage.path)) : undefined;
+    const currentPageText = currentPage ? await readIfExists(join(wikiDir, currentPage.path), wikiDir) : undefined;
     const mapped = resolvePageKey({ relativePath: file.path, frontmatter: parseFrontmatter(await readFile(join(sourcesDir, file.path), 'utf8')).data, config });
     const remapped = known !== undefined && ('pageKey' in mapped
       ? known.pageKey !== null && known.pageKey !== mapped.pageKey
@@ -205,7 +209,11 @@ export async function buildPlan(options: BuildPlanOptions): Promise<CompilePlan>
   type EnrichedSource = { path: string; raw: string; mapping: ReturnType<typeof resolvePageKey> };
   const enriched: EnrichedSource[] = [];
   for (const file of scanned) {
-    const raw = await readFile(join(sourcesDir, file.path), 'utf8');
+    const sourcePath = join(sourcesDir, file.path);
+    if (!isRealPathWithin(sourcesDir, sourcePath)) {
+      throw new LintWikiError('CONFIG_INVALID', { detailMessage: '来源路径指向工作区外。', details: { path: file.path } });
+    }
+    const raw = await readFile(sourcePath, 'utf8');
     const mapping = resolvePageKey({ relativePath: file.path, frontmatter: parseFrontmatter(raw).data, config });
     enriched.push({ path: file.path, raw, mapping });
   }
@@ -366,7 +374,7 @@ export async function buildPlan(options: BuildPlanOptions): Promise<CompilePlan>
     const sourcePaths = members.map((member) => member.path);
     const title = extractions[0]?.extraction.title ?? '未命名页面';
     const pagePath = `${pageKey}.md`;
-    const pageText = await readIfExists(join(wikiDir, pagePath));
+    const pageText = await readIfExists(join(wikiDir, pagePath), wikiDir);
 
     if (pageText === undefined) {
       pages.push({
@@ -507,7 +515,7 @@ export async function buildPlan(options: BuildPlanOptions): Promise<CompilePlan>
   const directKeys = new Set(pages.filter((page) => page.action !== 'skipped').map((page) => page.pageKey));
   if (directKeys.size > 0) {
     for (const wikiFile of wikiFiles) {
-      const text = await readIfExists(join(wikiDir, wikiFile));
+      const text = await readIfExists(join(wikiDir, wikiFile), wikiDir);
       if (text === undefined) continue;
       const links = extractLinks(text);
       if (links.some((link) => directKeys.has(link.target))) {
