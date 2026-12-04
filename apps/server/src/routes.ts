@@ -490,7 +490,7 @@ async function adjudicateClaim(workspace: Workspace, body: unknown): Promise<Api
   const textError = adjudicationTextError(body);
   if (textError) return textError;
   const request = (body ?? {}) as { claimKey?: string; decision?: AdjudicationDecision; note?: string };
-  if (typeof request.claimKey !== 'string' || request.claimKey.length === 0) return fail('CONFIG_INVALID', { field: 'claimKey' });
+  if (typeof request.claimKey !== 'string' || request.claimKey.trim().length === 0) return fail('CONFIG_INVALID', { field: 'claimKey' });
   if (request.decision !== 'accept' && request.decision !== 'reject') {
     return fail('CONFIG_INVALID', { field: 'decision' });
   }
@@ -540,9 +540,9 @@ async function adjudicateConflict(workspace: Workspace, body: unknown): Promise<
   const textError = adjudicationTextError(body);
   if (textError) return textError;
   const request = (body ?? {}) as { conflictKey?: string; winnerClaimKey?: string; note?: string };
-  if (typeof request.conflictKey !== 'string' || request.conflictKey.length === 0 ||
-      typeof request.winnerClaimKey !== 'string' || request.winnerClaimKey.length === 0) {
-    return fail('CONFIG_INVALID', { field: typeof request.conflictKey !== 'string' || request.conflictKey.length === 0 ? 'conflictKey' : 'winnerClaimKey' });
+  if (typeof request.conflictKey !== 'string' || request.conflictKey.trim().length === 0 ||
+      typeof request.winnerClaimKey !== 'string' || request.winnerClaimKey.trim().length === 0) {
+    return fail('CONFIG_INVALID', { field: typeof request.conflictKey !== 'string' || request.conflictKey.trim().length === 0 ? 'conflictKey' : 'winnerClaimKey' });
   }
 
   const events = await readAdjudications(workspace);
