@@ -8,6 +8,7 @@ import { extractLinks } from '../markdown/links.js';
 import { LintWikiError } from '../errors/codes.js';
 import { scanMarkdown, sha256 } from '../markdown/scan.js';
 import { resolvePageKey } from '../mapping/page-key.js';
+import { assertUniquePageKeys } from '../mapping/wiki-files.js';
 import { renderEntries, renderPageSkeleton, renderSummary } from '../page/render.js';
 import type { StorePort } from '../ports/store.js';
 import { extractEntries } from '../synth/local-deterministic.js';
@@ -138,6 +139,7 @@ export async function buildPlan(options: BuildPlanOptions): Promise<CompilePlan>
   }
 
   const scanned = await scanMarkdown(sourcesDir, { ignore: config.ignore });
+  assertUniquePageKeys(await listWikiFiles(wikiDir).then((paths) => paths.map((path) => ({ path }))));
   const decisions = await readClaimDecisionsSafe(baseDir);
   const acceptedForSource = (sourcePath: string) =>
     decisions.accepted.filter((claim) => claim.sourcePath === sourcePath);
