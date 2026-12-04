@@ -99,7 +99,7 @@ export async function inspectRecovery(root: string, options: InspectRecoveryOpti
     }
     const currentHash = await hashOf(file.path);
     const state: RecoveryFileState = currentHash === null
-      ? 'missing'
+      ? file.beforeHash === null ? 'before' : 'missing'
       : currentHash === file.afterHash
         ? 'after'
         : currentHash === file.beforeHash

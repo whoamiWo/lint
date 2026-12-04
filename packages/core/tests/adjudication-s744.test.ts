@@ -80,6 +80,26 @@ describe('claimKey 与裁决的行号漂移（S7.44）', () => {
     expect(other).not.toBe(legacy);
   });
 
+  it('旧键 accept 后稳定键 reject，旧别名不得再渲染', () => {
+    const oldKey = 'old-key';
+    const newKey = 'new-key';
+    const accepted = { ...event(oldKey, 'accept'), id: 'old-accept', createdAt: '1' };
+    const rejected = { ...event(newKey, 'reject'), id: 'new-reject', createdAt: '2', legacyTargetKeys: [oldKey] };
+    const decisions = readClaimDecisions(`${JSON.stringify(accepted)}\n${JSON.stringify(rejected)}\n`);
+    expect(decisions.accepted).toEqual([]);
+    expect(decisions.rejectedKeys.has(oldKey)).toBe(true);
+  });
+
+  it('旧键 accept 后稳定键 reject，旧别名不得再渲染', () => {
+    const oldKey = 'old-key';
+    const newKey = 'new-key';
+    const accepted = { ...event(oldKey, 'accept'), id: 'old-accept', createdAt: '1' };
+    const rejected = { ...event(newKey, 'reject'), id: 'new-reject', createdAt: '2', legacyTargetKeys: [oldKey] };
+    const decisions = readClaimDecisions(`${JSON.stringify(accepted)}\n${JSON.stringify(rejected)}\n`);
+    expect(decisions.accepted).toEqual([]);
+    expect(decisions.rejectedKeys.has(oldKey)).toBe(true);
+  });
+
   it('旧键（含行号）的 reject 裁决仍能压住行号漂移后的同一条 claim', () => {
     const claim = {
       claimKey: 'new-semantic-key', subject: '缓存', predicate: '实现', object: 'Redis',

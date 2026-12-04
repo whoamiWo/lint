@@ -84,13 +84,26 @@ describe('恢复检查 inspectRecovery', () => {
     expect(report.blockers.join(' ')).toContain('人工');
   });
 
+  it('create-only 文件在写入前中断属于未应用而非不安全', async () => {
+    const root = await setupWorkspace({});
+    await createJournal(root, {
+      runId: 'create-before', planId: 'p', startedAt: '1',
+      files: [{ path: 'new.md', beforeHash: null, afterHash: 'H_NEW' }],
+    });
+    await markFailed(root, 'create-before', 'rename 前中断');
+    const report = await inspectRecovery(root, { runId: 'create-before', hashOf: () => null });
+    expect(report.status).toBe('not_applied');
+    expect(report.files[0]).toMatchObject({ state: 'before', action: 'await-preview' });
+    expect(report.blockers).toEqual([]);
+  });
+
   it('文件缺失时报告 blocked', async () => {
     const root = await setupWorkspace({});
     await createJournal(root, {
       runId: 'r4',
       planId: 'p4',
       startedAt: '2026-01-01T00:00:00.000Z',
-      files: [{ path: 'gone.md', beforeHash: null, afterHash: 'H_NEW' }],
+      files: [{ path: 'gone.md', beforeHash: 'H_OLD', afterHash: 'H_NEW' }],
     });
     await markFailed(root, 'r4', '文件缺失');
 
