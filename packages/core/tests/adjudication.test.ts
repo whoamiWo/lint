@@ -54,6 +54,21 @@ describe('裁决事件 JSONL', () => {
     expect(parseAdjudications(lines)).toHaveLength(1);
   });
 
+  it('拒绝非法 payload 形状，避免读取端类型失真', () => {
+    const valid = { text: '结论', sourcePath: 'a.md', startLine: 1, endLine: 2 };
+    expect(parseAdjudications(`${JSON.stringify(event({
+      targetType: 'claim', decision: 'accept',
+      payload: { ...valid, startLine: 0 },
+    }))}\n`)).toEqual([]);
+    expect(parseAdjudications(`${JSON.stringify(event({
+      targetType: 'claim', decision: 'accept',
+      payload: { ...valid, endLine: 0 },
+    }))}\n`)).toEqual([]);
+    expect(parseAdjudications(`${JSON.stringify(event({
+      targetType: 'claim', decision: 'accept', payload: valid,
+    }))}\n`)).toHaveLength(1);
+  });
+
   it('空日志解析为空数组', () => {
     expect(parseAdjudications('')).toEqual([]);
   });

@@ -24,13 +24,25 @@ export function parseAdjudications(content: string): AdjudicationEvent[] {
         || typeof parsed.targetKey !== 'string' || parsed.targetKey.length === 0
         || (decision !== 'accept' && decision !== 'reject' && decision !== 'merge' && decision !== 'defer' && decision !== 'mute' && decision !== 'resolve')
         || typeof parsed.id !== 'string' || typeof parsed.actor !== 'string' || typeof parsed.note !== 'string'
-        || typeof parsed.evidenceSnapshotHash !== 'string' || typeof parsed.createdAt !== 'string') continue;
+        || typeof parsed.evidenceSnapshotHash !== 'string' || typeof parsed.createdAt !== 'string'
+        || !validClaimPayload(parsed.payload)) continue;
       events.push(parsed as AdjudicationEvent);
     } catch {
       // 单行损坏不应导致整份裁决历史不可用。
     }
   }
   return events;
+}
+
+function validClaimPayload(payload: AdjudicationEvent['payload']): boolean {
+  if (payload === undefined) return true;
+  if (typeof payload !== 'object' || payload === null) return false;
+  return typeof payload.text === 'string' && payload.text.length > 0 &&
+    typeof payload.sourcePath === 'string' && payload.sourcePath.length > 0 &&
+    Number.isSafeInteger(payload.startLine) && payload.startLine >= 1 &&
+    Number.isSafeInteger(payload.endLine) && payload.endLine >= payload.startLine &&
+    (payload.provider === undefined || typeof payload.provider === 'string') &&
+    (payload.model === undefined || payload.model === null || typeof payload.model === 'string');
 }
 
 export interface FoldedAdjudication {
