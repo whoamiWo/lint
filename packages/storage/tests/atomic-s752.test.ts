@@ -34,6 +34,18 @@ describe('存储原子性（S7.52）', () => {
     expect(await store.listBlocks('p')).toHaveLength(1);
     db.close(); store.close();
   });
+  it('区块清理中途失败不得只删一半关联数据', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'lw52-')); const file = join(root, 'x.db');
+    const store = new SqliteStore({ filename: file });
+    await store.upsertBlock({ pageKey: 'p', blockKey: 'old', contentHash: 'b' });
+    await store.upsertClaims('p', 'old', [claim('old')], { replace: true });
+    const db = new DatabaseSync(file);
+    db.exec("CREATE TRIGGER bad_block_claim_delete BEFORE DELETE ON claims BEGIN SELECT RAISE(ABORT,'bad'); END;");
+    await expect(store.reconcileBlocks('p', [])).rejects.toThrow();
+    expect(await store.listBlocks('p')).toHaveLength(1);
+    expect(await store.listClaims('p')).toHaveLength(1);
+    db.close(); store.close();
+  });
   it('未知 runId 不能完成', async () => {
     const store = new SqliteStore({ filename: ':memory:' });
     await expect(store.finishRun('missing', 'success', {})).rejects.toMatchObject({ code: 'DB_ERROR' }); store.close();
