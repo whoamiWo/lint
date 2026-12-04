@@ -9,6 +9,7 @@ import { computeStoredConflicts } from '../claims/conflicts-db.js';
 import { foldClaimDecisions } from '../adjudication/claims.js';
 import type { PlanPage } from '../plan/types.js';
 import type { NewLintIssue, StorePort } from '../ports/store.js';
+import { assertUniquePageKeys, pageKeyFromMarkdownPath } from '../mapping/wiki-files.js';
 import { LintWikiError } from '../errors/codes.js';
 
 export interface RunLintSuiteOptions {
@@ -62,10 +63,11 @@ export async function runLintSuite(options: RunLintSuiteOptions): Promise<LintSu
   const baseDir = options.baseDir ?? process.cwd();
   const wikiDir = resolve(baseDir, options.config.wiki);
   const wikiFiles = await scanMarkdown(wikiDir);
-  const knownPageKeys = new Set<string>(wikiFiles.map((file) => file.path.replace(/\.md$/i, '')));
+  assertUniquePageKeys(wikiFiles);
+  const knownPageKeys = new Set<string>(wikiFiles.map((file) => pageKeyFromMarkdownPath(file.path)));
   // 页面真实路径：扫描结果可能带大小写不同的扩展名（Foo.MD），
   // 自行回拼 `${pageKey}.md` 在大小写敏感的文件系统上会读不到文件。
-  const pathByPageKey = new Map<string, string>(wikiFiles.map((file) => [file.path.replace(/\.md$/i, ''), file.path]));
+  const pathByPageKey = new Map<string, string>(wikiFiles.map((file) => [pageKeyFromMarkdownPath(file.path), file.path]));
   const scopeKeys = [...knownPageKeys].sort();
   const adjudications = await readAdjudications(baseDir);
   const foldedClaims = foldClaimDecisions(adjudications);

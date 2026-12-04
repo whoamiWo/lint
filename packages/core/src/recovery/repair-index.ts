@@ -7,6 +7,7 @@ import { scanMarkdown, sha256 } from '../markdown/scan.js';
 import { splitLines } from '../markdown/lines.js';
 import { parseSourceAnnotation } from '../markdown/source-ref.js';
 import { resolvePageKey } from '../mapping/page-key.js';
+import { assertUniquePageKeys, pageKeyFromMarkdownPath } from '../mapping/wiki-files.js';
 import type { StorePort } from '../ports/store.js';
 
 export interface RepairIndexResult {
@@ -62,12 +63,13 @@ export async function repairIndex(options: {
   }
 
   const scannedPages = await scanMarkdown(wikiDir);
+  assertUniquePageKeys(scannedPages);
   const existingPages = await options.store.listPages();
   let pages = 0;
   let blocks = 0;
   const collected: { pageKey: string; path: string; raw: string }[] = [];
   for (const file of scannedPages) {
-    const pageKey = file.path.replace(/\.md$/i, '');
+    const pageKey = pageKeyFromMarkdownPath(file.path);
     const raw = await readFile(join(wikiDir, file.path), 'utf8');
     collected.push({ pageKey, path: file.path, raw });
     await options.store.upsertPage({
