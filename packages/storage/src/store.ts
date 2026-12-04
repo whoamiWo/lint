@@ -34,11 +34,16 @@ function persistedRelativePath(value: unknown, kind: '来源' | '页面' | '结�
 
 function asSource(row: Row): SourceSnapshot {
   const path = persistedRelativePath(row.path, '来源');
+  const size = Number(row.size);
+  const mtimeMs = Number(row.mtime_ms);
+  if (!Number.isSafeInteger(size) || size < 0 || !Number.isFinite(mtimeMs) || mtimeMs < 0) {
+    throw new LintWikiError('DB_ERROR', { details: { reason: '来源大小或时间非法。', path } });
+  }
   return {
     path,
     contentHash: String(row.content_hash),
-    size: Number(row.size),
-    mtimeMs: Number(row.mtime_ms),
+    size,
+    mtimeMs,
     title: row.title === null ? null : String(row.title),
     pageKey: row.page_key === null ? null : String(row.page_key),
   };

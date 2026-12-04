@@ -33,6 +33,22 @@ describe('持久化路径记录（S7.76/S7.118）', () => {
     await rm(root, { recursive: true, force: true });
   });
 
+  it('损坏索引不能返回非法来源大小', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'lintwiki-source-number-'));
+    try {
+      const filename = join(root, 'index.sqlite');
+      const store = new SqliteStore({ filename });
+      await store.upsertSource({ path: 'a.md', contentHash: 'h', size: 1, mtimeMs: 1, title: null, pageKey: null });
+      await store.close();
+      const db = new DatabaseSync(filename);
+      db.exec('UPDATE sources SET size = -1');
+      db.close();
+      const reopened = new SqliteStore({ filename });
+      await expect(reopened.listSources()).rejects.toMatchObject({ code: 'DB_ERROR' });
+      await reopened.close();
+    } finally { await rm(root, { recursive: true, force: true }); }
+  });
+
   it('搜索结果同样拒绝损坏索引中的越界路径', async () => {
     const store = new SqliteStore({ filename: ':memory:' });
     await store.upsertPage({ pageKey: 'p', path: '../outside.md', contentHash: 'h', updatedAt: 'now' });
