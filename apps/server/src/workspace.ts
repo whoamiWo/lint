@@ -1,7 +1,7 @@
 import { existsSync } from 'node:fs';
 import { mkdir, readFile, stat, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
-import { configSchema, isWithinPath, LintWikiError, parseConfig, type LintWikiConfig } from '@lintwiki/core';
+import { configSchema, isRealPathWithin, isWithinPath, LintWikiError, parseConfig, type LintWikiConfig } from '@lintwiki/core';
 import { SqliteStore } from '@lintwiki/storage';
 
 export interface Workspace {
@@ -37,7 +37,27 @@ async function readConfigFile(path: string): Promise<LintWikiConfig> {
   }}
 
 function dirsOf(root: string, config: LintWikiConfig) {
-  return { sourcesDir: resolve(root, config.sources), wikiDir: resolve(root, config.wiki) };
+  const dirs = { sourcesDir: resolve(root, config.sources), wikiDir: resolve(root, config.wiki) };
+  for (const [label, target] of [['来源目录', dirs.sourcesDir], ['Wiki 目录', dirs.wikiDir]] as const) {
+    if (resolve(target) === resolve(root) || !isWithinPath(root, target)) {
+      throw new LintWikiError('CONFIG_INVALID', {
+        detailMessage: `${label}必须位于工作区内，请修正 .lintwiki/config.json。`,
+        details: { field: label === '来源目录' ? 'sources' : 'wiki', path: target },
+      });
+    }
+  }
+  return dirs;
+}
+
+async function assertRealDirectoriesWithin(root: string, dirs: ReturnType<typeof dirsOf>): Promise<void> {
+  for (const [label, target] of [['来源目录', dirs.sourcesDir], ['Wiki 目录', dirs.wikiDir]] as const) {
+    if (!isRealPathWithin(root, target)) {
+      throw new LintWikiError('CONFIG_INVALID', {
+        detailMessage: `${label}不能通过符号链接指向工作区外，请修正目录或配置。`,
+        details: { field: label === '来源目录' ? 'sources' : 'wiki', path: target },
+      });
+    }
+  }
 }
 
 /**
@@ -80,6 +100,7 @@ export async function openWorkspace(root: string): Promise<Workspace> {
   const dirs = dirsOf(absolute, config);
   await assertDirectoryOrAbsent(dirs.sourcesDir, '来源目录');
   await assertDirectoryOrAbsent(dirs.wikiDir, 'Wiki 目录');
+  await assertRealDirectoriesWithin(absolute, dirs);
 
   const store = new SqliteStore({ filename: join(absolute, '.lintwiki', 'index.sqlite') });
   return {
@@ -97,8 +118,12 @@ export async function reloadWorkspace(workspace: Workspace): Promise<void> {
   const configPath = configPathOf(workspace.root);
   if (!existsSync(configPath)) return;
   const config = await readConfigFile(configPath);
+  const dirs = dirsOf(workspace.root, config);
+  await assertDirectoryOrAbsent(dirs.sourcesDir, '来源目录');
+  await assertDirectoryOrAbsent(dirs.wikiDir, 'Wiki 目录');
+  await assertRealDirectoriesWithin(workspace.root, dirs);
   workspace.config = config;
-  Object.assign(workspace, dirsOf(workspace.root, config));
+  Object.assign(workspace, dirs);
   workspace.needsInit = false;
 }
 
