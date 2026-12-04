@@ -1,6 +1,6 @@
 import { readFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
-import { parseFrontmatter, resolvePageKey, sha256, type LintWikiConfig } from '@lintwiki/core';
+import { parseFrontmatter, resolvePageKey, sha256, isRealPathWithin, type LintWikiConfig } from '@lintwiki/core';
 import { detectConflicts } from '@lintwiki/core/claims/conflict';
 import { normalizeClaims } from '@lintwiki/core/claims/normalize';
 import { createExtractor, InMemoryExtractionCache, withCache, withFallback, LocalDeterministicExtractor, ProviderHttpError } from '@lintwiki/llm';
@@ -45,9 +45,16 @@ export async function runExtractCommand(options: ExtractCommandOptions): Promise
     return 2;
   }
 
+  const sourcesDir = resolve(options.cwd, config.sources);
+  const sourcePath = resolve(sourcesDir, options.source);
+  if (!isRealPathWithin(sourcesDir, sourcePath) || sourcePath === sourcesDir) {
+    options.err('来源路径必须是来源目录内的文件，不能使用绝对路径、.. 或指向目录外的链接。\n');
+    return 2;
+  }
+
   let content: string;
   try {
-    content = await readFile(resolve(options.cwd, config.sources, options.source), 'utf8');
+    content = await readFile(sourcePath, 'utf8');
   } catch {
     options.err(`找不到来源文件：${options.source}\n`);
     return 2;

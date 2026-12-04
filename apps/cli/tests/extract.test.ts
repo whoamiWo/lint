@@ -80,6 +80,18 @@ describe('CLI extract（只读）', () => {
     expect(output.stderr()).toContain('--source');
   });
 
+  it('拒绝读取 sources 之外的绝对路径或 .. 来源', async () => {
+    const root = await workspace();
+    await writeFile(join(root, 'private.md'), '# Private\n- 私密内容\n');
+    for (const source of ['../private.md', join(root, 'private.md')]) {
+      const output = capture();
+      const code = await runAsync(['extract', '--source', source, '--json', '--persist'], output.io, root);
+      expect(code).toBe(2);
+      expect(output.stdout()).not.toContain('私密内容');
+      expect(output.stderr()).toContain('来源路径');
+    }
+  });
+
   it('来源不存在时明确报错，不抛堆栈', async () => {
     const root = await workspace();
     const output = capture();
