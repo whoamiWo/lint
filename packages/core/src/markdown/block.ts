@@ -100,6 +100,7 @@ export function parseBlocks(raw: string): ParseBlocksResult {
 
     if (fence) {
       if (closesFence(line.content, fence)) fence = undefined;
+      previousBlank = false;
       continue;
     }
     if (fenceOpen) {

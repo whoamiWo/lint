@@ -90,6 +90,22 @@ describe('Markdown 自动区块契约', () => {
     expect(result.blocks.map((block) => block.key)).toEqual(['summary']);
   });
 
+  it('fenced 代码块结束后的缩进伪标记仍按缩进代码处理', () => {
+    const raw = [
+      '```md',
+      ' fenced 示例',
+      '```',
+      '',
+      `    ${start('fake')}`,
+      `    ${end('fake')}`,
+      start('real'),
+      end('real'),
+    ].join('\n');
+    const result = parseBlocks(raw);
+    expect(result.errors).toEqual([]);
+    expect(result.blocks.map((block) => block.key)).toEqual(['real']);
+  });
+
   it('忽略 tilde fenced code block 内的伪标记', () => {
     const raw = ['~~~md', start('fake'), end('fake'), '~~~', start('real'), end('real')].join('\n');
     expect(parseBlocks(raw).blocks.map((block) => block.key)).toEqual(['real']);
