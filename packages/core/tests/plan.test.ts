@@ -3,7 +3,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { parseConfig } from '@lintwiki/core/config/schema';
-import { buildPlan } from '@lintwiki/core/plan/build-plan';
+import { buildPlan, computeInputsHash } from '@lintwiki/core/plan/build-plan';
+import { sha256 } from '@lintwiki/core/markdown/scan';
 import { SqliteStore } from '@lintwiki/storage/store';
 import type { LintWikiConfig } from '@lintwiki/core/config/schema';
 
@@ -36,6 +37,29 @@ async function makeWorkspace(root: string, config?: Partial<LintWikiConfig>) {
 }
 
 describe('增量预览 plan', () => {
+  it('编译中新增裁决不混入当前计划输入哈希', async () => {
+    const root = await tempDir();
+    await mkdir(join(root, '.lintwiki'), { recursive: true });
+    await mkdir(join(root, 'sources'), { recursive: true });
+    await mkdir(join(root, 'wiki'), { recursive: true });
+    await writeFile(join(root, '.lintwiki/adjudications.jsonl'), '');
+    await writeFile(join(root, 'sources/a.md'), '# A\n\n## 要点\n- 内容\n');
+    const store = new SqliteStore({ filename: join(root, '.lintwiki/index.sqlite') });
+    let listCalls = 0;
+    const original = store.listSources.bind(store);
+    store.listSources = async () => {
+      listCalls += 1;
+      if (listCalls === 1) await writeFile(join(root, '.lintwiki/adjudications.jsonl'), '{bad json}\n');
+      return original();
+    };
+    try {
+      const plan = await buildPlan({ config: parseConfig({ sources: 'sources', wiki: 'wiki' }), store, baseDir: root });
+      expect(plan.inputsHash).toBe(computeInputsHash({
+        config: parseConfig({ sources: 'sources', wiki: 'wiki' }), baseDir: root,
+        sourceHashes: plan.sourceHashes, adjudicationsHash: sha256('[]'),
+      }));
+    } finally { await store.close(); }
+  });
   it('首次预览列出 create 页面与区块 diff，但不写 Markdown', async () => {
     const root = await tempDir();
     const ws = await makeWorkspace(root);

@@ -144,7 +144,7 @@ export async function buildPlan(options: BuildPlanOptions): Promise<CompilePlan>
 
   const scanned = await scanMarkdown(sourcesDir, { ignore: config.ignore });
   assertUniquePageKeys(await listWikiFiles(wikiDir).then((paths) => paths.map((path) => ({ path }))));
-  const decisions = await readClaimDecisionsSafe(baseDir);
+  const { decisions, hash: decisionsHash } = await readClaimDecisionsSafe(baseDir);
   const acceptedForSource = (sourcePath: string) =>
     decisions.accepted.filter((claim) => claim.sourcePath === sourcePath);
   const knownSources = await store.listSources();
@@ -507,7 +507,7 @@ export async function buildPlan(options: BuildPlanOptions): Promise<CompilePlan>
   const sourceHashes: Record<string, string> = {};
   for (const file of scanned) sourceHashes[file.path] = file.contentHash;
 
-  const inputsHash = computeInputsHash({ config, baseDir, sourceHashes, adjudicationsHash: await adjudicationsHash(baseDir) });
+  const inputsHash = computeInputsHash({ config, baseDir, sourceHashes, adjudicationsHash: decisionsHash });
 
   // 影响范围：直接受影响的页面 + 一层入链页面（只计入检查范围，不改内容）。
   const wikiFiles = await listWikiFiles(wikiDir);
@@ -568,12 +568,13 @@ export async function buildPlan(options: BuildPlanOptions): Promise<CompilePlan>
 }
 
 async function readClaimDecisionsSafe(baseDir: string) {
+  let content = '';
   try {
-    const content = await readFile(join(baseDir, '.lintwiki', 'adjudications.jsonl'), 'utf8');
-    return readClaimDecisions(content);
+    content = await readFile(join(baseDir, '.lintwiki', 'adjudications.jsonl'), 'utf8');
+    return { decisions: readClaimDecisions(content), hash: sha256(JSON.stringify(parseAdjudications(content))) };
   } catch (error) {
     if (typeof error === 'object' && error !== null && 'code' in error && error.code === 'ENOENT') {
-      return { accepted: [], rejectedKeys: new Set<string>() };
+      return { decisions: readClaimDecisions(content), hash: sha256('[]') };
     }
     throw new LintWikiError('DB_ERROR', {
       detailMessage: '无法读取裁决历史，请检查 .lintwiki/adjudications.jsonl 的类型与权限。',
