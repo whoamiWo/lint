@@ -175,6 +175,17 @@ async function runApplyPlan(input: RunApplyPlanInput): Promise<ApplyPlanResult> 
     throw new LintWikiError('PLAN_STALE', { details: { planId, files: pageDrift.sort() } });
   }
 
+  // 阶段 A 前再次扫描：阶段 0 的哈希校验和文件写入之间存在真实 TOCTOU 窗口。
+  const latestSources = await scanMarkdown(sourcesDir, { ignore: config.ignore });
+  const latestHashes = Object.fromEntries(latestSources.map((file) => [file.path, file.contentHash]));
+  const latestInputsHash = computeInputsHash({
+    config, baseDir, sourceHashes: latestHashes, adjudicationsHash: await adjudicationsHash(baseDir),
+  });
+  if (latestInputsHash !== plan.inputsHash) {
+    await store.updatePlanStatus(planId, 'stale');
+    throw new LintWikiError('PLAN_STALE', { details: { planId, reason: '来源或裁决在应用前发生变化。' } });
+  }
+
   // ---- 阶段 A：写入文件 ----
   const writtenFiles: string[] = [];
   const skippedPages: ApplyPlanResult['skippedPages'] = [];

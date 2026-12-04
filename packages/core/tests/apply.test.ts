@@ -80,6 +80,21 @@ describe('apply 安全写入', () => {
     await ws.store.close();
   });
 
+  it('来源在写入前漂移时 PLAN_STALE 且零写入', async () => {
+    const ws = await setup();
+    const plan = await buildPlan({ config: ws.config, store: ws.store, baseDir: ws.root });
+    const originalClaimPlan = ws.store.claimPlan.bind(ws.store);
+    ws.store.claimPlan = async (id) => {
+      const claimed = await originalClaimPlan(id);
+      if (claimed) await writeFile(join(ws.sources, 'cache.md'), `${noteSource}- 漂移。\n`);
+      return claimed;
+    };
+    await expect(applyPlan({ config: ws.config, store: ws.store, planId: plan.id, baseDir: ws.root }))
+      .rejects.toMatchObject({ code: 'PLAN_STALE' });
+    expect(await readdir(join(ws.wiki))).toEqual([]);
+    await ws.store.close();
+  });
+
   it('plan 之后来源被修改时拒绝并零写入', async () => {
     const ws = await setup();
     const plan = await buildPlan({ config: ws.config, store: ws.store, baseDir: ws.root });
