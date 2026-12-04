@@ -149,9 +149,6 @@ export async function applyConflictDecision(options: {
   members?: readonly ConflictClaimRef[];
   now?: string;
 }): Promise<{ event: AdjudicationEvent; issueUpdated: boolean; rejected: number }> {
-  if (options.members !== undefined && new Set(options.members.map((member) => member.claimKey)).size !== options.members.length) {
-    throw new Error('冲突裁决成员列表包含重复结论。');
-  }
   const now = options.now ?? new Date().toISOString();
   const note = options.note ?? '';
   const eventId = (role: string, key: string): string => createHash('sha256')
@@ -165,9 +162,6 @@ export async function applyConflictDecision(options: {
       throw new Error('冲突裁决缺少胜方或成员列表。');
     }
     const winner = options.winner;
-    if (new Set(options.members.map((member) => member.claimKey)).size !== options.members.length) {
-      throw new Error('冲突裁决成员列表包含重复结论。');
-    }
     if (!options.members.some((member) => member.claimKey === winner.claimKey)) {
       throw new Error('冲突裁决胜方不属于成员列表。');
     }
