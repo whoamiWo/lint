@@ -466,7 +466,7 @@ export class SqliteStore implements StorePort {
     }
     return rows.map((row) => ({
       pageKey: String(row.page_key),
-      path: String(row.path),
+      path: persistedRelativePath(row.path, '页面'),
       raw: String(row.raw),
       score: Number(row.score),
     }));

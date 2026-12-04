@@ -33,6 +33,14 @@ describe('持久化路径记录（S7.76/S7.118）', () => {
     await rm(root, { recursive: true, force: true });
   });
 
+  it('搜索结果同样拒绝损坏索引中的越界路径', async () => {
+    const store = new SqliteStore({ filename: ':memory:' });
+    await store.upsertPage({ pageKey: 'p', path: '../outside.md', contentHash: 'h', updatedAt: 'now' });
+    await store.indexPageText('p', '../outside.md', 'searchable');
+    await expect(store.searchPages('searchable')).rejects.toMatchObject({ code: 'DB_ERROR' });
+    await store.close();
+  });
+
   it('绝对路径和反斜杠穿越同样被拒绝', async () => {
     for (const path of ['/outside.md', '..\\outside.md']) {
       const store = new SqliteStore({ filename: ':memory:' });
