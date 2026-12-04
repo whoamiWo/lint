@@ -542,8 +542,9 @@ export class SqliteStore implements StorePort {
   ): Promise<{ created: number; reopened: number }> {
     let created = 0;
     let reopened = 0;
-
-    for (const issue of issues) {
+    this.#db.execSync('BEGIN IMMEDIATE');
+    try {
+      for (const issue of issues) {
       let existing = this.#db.getSync<Row>('SELECT * FROM lint_issues WHERE fingerprint = ?', [
         issue.fingerprint,
       ]);
@@ -602,6 +603,11 @@ export class SqliteStore implements StorePort {
         ],
       );
       if (wasResolved && !isMuted) reopened += 1;
+    }
+    this.#db.execSync('COMMIT');
+    } catch (error) {
+      this.#db.execSync('ROLLBACK');
+      throw error;
     }
 
     void pageKey;

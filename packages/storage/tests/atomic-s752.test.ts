@@ -59,6 +59,26 @@ describe('存储原子性（S7.52）', () => {
     expect(db.prepare('SELECT raw FROM page_fts WHERE page_key = ?').get('p')).toEqual({ raw: 'old' });
     db.close(); store.close();
   });
+  it('问题同步中途失败保留原状态', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'lw52-')); const file = join(root, 'x.db');
+    const store = new SqliteStore({ filename: file });
+    await store.syncIssues('p', [{
+      ruleId: 'EMPTY_PAGE', severity: 'warning', fingerprint: 'old', pageKey: 'p', blockKey: null,
+      sourcePath: null, line: 1, message: 'old', hint: 'old', evidence: 'old',
+    }], '1');
+    const db = new DatabaseSync(file);
+    db.exec("CREATE TRIGGER bad_issue_insert BEFORE INSERT ON lint_issues WHEN NEW.fingerprint='new' BEGIN SELECT RAISE(ABORT,'bad'); END;");
+    await expect(store.syncIssues('p', [{
+      ruleId: 'EMPTY_PAGE', severity: 'error', fingerprint: 'old', pageKey: 'p', blockKey: null,
+      sourcePath: null, line: 2, message: 'updated', hint: 'updated', evidence: 'updated',
+    }, {
+      ruleId: 'LINK_BROKEN', severity: 'error', fingerprint: 'new', pageKey: 'p', blockKey: null,
+      sourcePath: null, line: 3, message: 'new', hint: 'new', evidence: 'new',
+    }], '2')).rejects.toThrow();
+    expect(await store.listIssues()).toHaveLength(1);
+    expect((await store.listIssues())[0]).toMatchObject({ fingerprint: 'old', line: 1, message: 'old', lastSeenAt: '1' });
+    db.close(); store.close();
+  });
   it('未知 runId 不能完成', async () => {
     const store = new SqliteStore({ filename: ':memory:' });
     await expect(store.finishRun('missing', 'success', {})).rejects.toMatchObject({ code: 'DB_ERROR' }); store.close();
