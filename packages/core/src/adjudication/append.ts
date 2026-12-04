@@ -89,9 +89,15 @@ async function acquireLock(lockPath: string, timeoutMs: number, staleMs: number)
 
     const age = await lockAgeMs(lockPath);
     if (age !== undefined && age > staleMs) {
-      // 崩溃残留：先删掉，下一轮重新独占创建。
-      const observed = await readFile(lockPath, 'utf8');
-      if (!await reclaimStaleLock(lockPath, observed.trim())) continue;
+      // 崩溃残留：先原子移走，再核对实际接管的文件身份。
+      const observed = await readFile(lockPath, 'utf8').catch(() => undefined);
+      if (observed === undefined || !await reclaimStaleLock(lockPath, observed.trim())) {
+        if (Date.now() - startedAt > timeoutMs) {
+          throw new Error(`等待裁决写入锁超时（${timeoutMs}ms）：${lockPath}`);
+        }
+        await sleep(LOCK_RETRY_DELAY_MS);
+        continue;
+      }
       continue;
     }
     if (Date.now() - startedAt > timeoutMs) {
