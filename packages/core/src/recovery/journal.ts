@@ -170,7 +170,8 @@ export async function readJournal(root: string, runId: string): Promise<JournalR
     const value = JSON.parse(raw) as Partial<RecoveryJournal>;
     if (!value || typeof value.runId !== 'string' || value.runId !== runId || typeof value.planId !== 'string' ||
       !['writing', 'indexed', 'completed', 'failed_recoverable', 'recovered'].includes(value.status ?? '') ||
-      typeof value.startedAt !== 'string' || typeof value.updatedAt !== 'string' ||
+      typeof value.startedAt !== 'string' || !Number.isFinite(Date.parse(value.startedAt)) ||
+      typeof value.updatedAt !== 'string' || !Number.isFinite(Date.parse(value.updatedAt)) ||
       !Array.isArray(value.files) || value.files.some((file) => !file || typeof file.path !== 'string' ||
         !isWithinPath(join(root, 'wiki'), resolve(root, 'wiki', file.path)) ||
         typeof file.afterHash !== 'string' || !['pending', 'written', 'failed'].includes(file.writeStatus))) {
