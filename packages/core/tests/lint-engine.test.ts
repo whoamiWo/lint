@@ -132,6 +132,20 @@ describe('链接解析不误报', () => {
     expect(issues.filter((issue) => issue.ruleId === 'LINK_BROKEN')).toEqual([]);
   });
 
+  it('普通 Markdown 相对链接不能借用其他目录的同名页面', () => {
+    const issues = runLintOnPage({
+      pageKey: 'a', pageText: '[x](b)', knownPageKeys: new Set(['a', 'docs/b']),
+    });
+    expect(issues.filter((issue) => issue.ruleId === 'LINK_BROKEN')).toHaveLength(1);
+  });
+
+  it('根相对链接只按 Wiki 根解析', () => {
+    const issues = runLintOnPage({
+      pageKey: 'docs/a', pageText: '[x](/b)', knownPageKeys: new Set(['docs/a', 'docs/b']),
+    });
+    expect(issues.filter((issue) => issue.ruleId === 'LINK_BROKEN')).toHaveLength(1);
+  });
+
   it('真实断链仍然报出', () => {
     const issues = runLintOnPage({
       pageKey: 'topics/a',

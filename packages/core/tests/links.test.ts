@@ -23,6 +23,11 @@ describe('链接提取（remark AST，只读）', () => {
     ]);
   });
 
+  it('mailto、tel、ftp 等 URI scheme 都不是 Wiki 内链', () => {
+    const links = extractLinks('[mail](mailto:a@example.com) [tel](tel:+123) [ftp](ftp://example.com/a)');
+    expect(links.map((link) => link.kind)).toEqual(['external', 'external', 'external']);
+  });
+
   it('跳过行内代码与 fenced 代码块内的链接', () => {
     const raw = [
       '正文 `[[not/a/link]]` 结束。',

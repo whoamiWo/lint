@@ -2,14 +2,22 @@ import { unified } from 'unified';
 import remarkParse from 'remark-parse';
 
 export type ExtractedLinkKind = 'wiki' | 'link' | 'external' | 'anchor';
-export interface ExtractedLink { kind: ExtractedLinkKind; target: string; line: number }
+export interface ExtractedLink {
+  kind: ExtractedLinkKind;
+  target: string;
+  line: number;
+  /** Markdown 根相对路径必须保留前导 /，避免与页面目录相对链接混淆。 */
+  rootRelative?: boolean;
+}
 
 type AstNode = { type: string; value?: string; url?: string; position?: { start?: { line?: number }; end?: { line?: number } }; children?: AstNode[] };
 const parser = unified().use(remarkParse);
 
 export function normalizeLinkTarget(raw: string): string {
   const target = raw.trim();
-  if (/^[a-z]+:\/\//i.test(target)) return target;
+  // 盘符绝对路径在 Wiki 内没有意义，不猜测其含义。
+  if (/^[A-Za-z]:/.test(target)) return '';
+  if (/^[a-z][a-z0-9+.-]*:/i.test(target)) return target;
   if (target.startsWith('#')) return target;
   // 盘符绝对路径在 Wiki 内没有意义，不猜测其含义。
   if (/^[A-Za-z]:/.test(target)) return '';
@@ -47,13 +55,16 @@ export function extractLinks(markdown: string): ExtractedLink[] {
     if (node.type === 'link' && typeof node.url === 'string') {
       const line = node.position?.start?.line ?? 1;
       const target = node.url;
-      const kind: ExtractedLinkKind = /^https?:\/\//i.test(target)
+      const kind: ExtractedLinkKind = /^[a-z][a-z0-9+.-]*:/i.test(target) && !/^[A-Za-z]:/.test(target)
         ? 'external'
         : target.startsWith('#')
           ? 'anchor'
           : 'link';
       const normalizedTarget = kind === 'link' ? normalizeLinkTarget(target) : target;
-      if (normalizedTarget.length > 0) result.push({ kind, target: normalizedTarget, line });
+      if (normalizedTarget.length > 0) result.push({
+        kind, target: normalizedTarget, line,
+        ...(kind === 'link' && target.trim().startsWith('/') ? { rootRelative: true } : {}),
+      });
       return;
     }
     if (node.type === 'inlineCode' || node.type === 'code') return;

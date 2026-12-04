@@ -93,20 +93,24 @@ function joinPosix(base: string, target: string): string {
  * 2) 所在页面目录相对（Markdown 相对链接语义）；
  * 3) 无路径段的 Obsidian 短链接（按页面名匹配）。
  */
-function linkResolves(target: string, pageKey: string, known: ReadonlySet<string>): boolean {
+function linkResolves(target: string, pageKey: string, known: ReadonlySet<string>, kind: 'wiki' | 'link', rootRelative = false): boolean {
   if (target.length === 0) return false;
-  const baseDir = pageKey.includes('/') ? pageKey.slice(0, pageKey.lastIndexOf('/')) : '';
-  const candidates = [target, joinPosix(baseDir, target)];
-  if (target.startsWith('/')) candidates.push(target.slice(1));
-  for (const candidate of candidates) {
-    if (candidate.length > 0 && known.has(candidate)) return true;
-  }
-  if (!target.includes('/')) {
-    for (const key of known) {
-      if (key.split('/').pop() === target) return true;
+  if (rootRelative) return known.has(target.replace(/^\/+/, ''));
+  if (kind === 'wiki') {
+    if (known.has(target)) return true;
+    if (target.startsWith('.')) {
+      const baseDir = pageKey.includes('/') ? pageKey.slice(0, pageKey.lastIndexOf('/')) : '';
+      return known.has(joinPosix(baseDir, target));
     }
+    if (!target.includes('/')) {
+      for (const key of known) {
+        if (key.split('/').pop() === target) return true;
+      }
+    }
+    return false;
   }
-  return false;
+  const baseDir = pageKey.includes('/') ? pageKey.slice(0, pageKey.lastIndexOf('/')) : '';
+  return known.has(joinPosix(baseDir, target));
 }
 
 /** 确定性 L0 子集：坏区块、断链、无来源条目、缺 baseline、空页。 */
@@ -127,7 +131,7 @@ export function runLintOnPage(input: LintPageInput): LintIssueDraft[] {
 
   for (const link of extractLinks(input.pageText)) {
     if (link.kind !== 'wiki' && link.kind !== 'link') continue;
-    if (linkResolves(link.target, input.pageKey, input.knownPageKeys)) continue;
+    if (linkResolves(link.target, input.pageKey, input.knownPageKeys, link.kind, link.rootRelative)) continue;
     issues.push(makeIssue('LINK_BROKEN', {
       pageKey: input.pageKey,
       sourcePath: input.sourcePath,
