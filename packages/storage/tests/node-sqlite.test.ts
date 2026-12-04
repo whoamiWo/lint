@@ -57,6 +57,25 @@ describe('SQLite 封装', () => {
     }
   });
 
+  it('嵌套事务失败只回滚内层，外层可继续提交', async () => {
+    const db = new NodeSqliteDatabase(':memory:');
+    try {
+      db.execSync('CREATE TABLE t (id TEXT PRIMARY KEY)');
+      await db.transaction(async () => {
+        await db.execute('INSERT INTO t (id) VALUES (?)', ['outer']);
+        await db.transaction(async () => {
+          await db.execute('INSERT INTO t (id) VALUES (?)', ['inner']);
+          throw new Error('内层失败');
+        }).catch(() => undefined);
+        await db.execute('INSERT INTO t (id) VALUES (?)', ['after']);
+      });
+      expect((await db.query<{ id: string }>('SELECT id FROM t ORDER BY id')).map((row) => row.id))
+        .toEqual(['after', 'outer']);
+    } finally {
+      await db.close();
+    }
+  });
+
   it('主键冲突时抛错而不是静默覆盖', async () => {
     const db = new NodeSqliteDatabase(':memory:');
     try {

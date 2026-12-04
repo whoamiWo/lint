@@ -9,6 +9,7 @@ import type { DatabasePort } from '@lintwiki/core';
  */
 export class NodeSqliteDatabase implements DatabasePort {
   readonly #db: DatabaseSync;
+  #transactionDepth = 0;
 
   /** 记录实际使用的 journal mode，便于 doctor 与自检诊断。 */
   journalMode: 'wal' | 'delete' = 'delete';
@@ -53,15 +54,24 @@ export class NodeSqliteDatabase implements DatabasePort {
     return this.allSync<T>(sql, parameters);
   }
 
+  get inTransaction(): boolean {
+    return this.#transactionDepth > 0;
+  }
+
   async transaction<T>(work: () => Promise<T>): Promise<T> {
-    this.#db.exec('BEGIN');
+    const nested = this.#transactionDepth > 0;
+    const savepoint = `lintwiki_${this.#transactionDepth}`;
+    this.#transactionDepth += 1;
+    this.#db.exec(nested ? `SAVEPOINT ${savepoint}` : 'BEGIN');
     try {
       const value = await work();
-      this.#db.exec('COMMIT');
+      this.#db.exec(nested ? `RELEASE SAVEPOINT ${savepoint}` : 'COMMIT');
       return value;
     } catch (error) {
-      this.#db.exec('ROLLBACK');
+      this.#db.exec(nested ? `ROLLBACK TO SAVEPOINT ${savepoint}; RELEASE SAVEPOINT ${savepoint}` : 'ROLLBACK');
       throw error;
+    } finally {
+      this.#transactionDepth -= 1;
     }
   }
 
