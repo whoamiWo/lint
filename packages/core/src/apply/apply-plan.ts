@@ -33,7 +33,7 @@ export interface ApplyPlanOptions {
 }
 
 export interface ApplyPartialFailure {
-  stage: 'index' | 'lint';
+  stage: 'index' | 'lint' | 'finalize';
   message: string;
 }
 
@@ -336,8 +336,30 @@ async function runApplyPlan(input: RunApplyPlanInput): Promise<ApplyPlanResult> 
     };
   }
 
-  if (writablePages.length > 0) await markCompleted(baseDir, journalRunId);
-  await store.updatePlanStatus(planId, 'applied');
+  // 计划状态必须先于 journal 终态提交，否则第二步失败会留下
+  // “计划仍 planned、恢复却 completed”的不可收敛状态。
+  try {
+    await store.updatePlanStatus(planId, 'applied');
+    if (writablePages.length > 0) await markCompleted(baseDir, journalRunId);
+  } catch (error) {
+    partialFailure = { stage: 'finalize', message: messageOf(error) };
+    if (writablePages.length > 0) {
+      await markFailed(baseDir, journalRunId, `收口阶段失败：${messageOf(error)}`).catch(() => undefined);
+    }
+    await finishRun('failed', { planId, writtenFiles: writtenFiles.length, stage: 'finalize', message: messageOf(error) });
+    return {
+      planId,
+      runId: writablePages.length > 0 ? journalRunId : null,
+      writtenFiles,
+      skippedPages,
+      issues,
+      indexUpdated,
+      lintUpdated,
+      recoveryStatus: 'failed_recoverable',
+      requiresDoctor: true,
+      partialFailure,
+    };
+  }
 
   await finishRun('success', {
     planId,

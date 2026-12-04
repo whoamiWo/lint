@@ -103,6 +103,9 @@ export async function runDoctorCommand(options: DoctorOptions): Promise<number> 
     const removedTempFiles = await cleanupTempFiles(options.cwd, resolve(options.cwd, config.wiki));
     const repaired = await repairIndex({ config, store: workspace.store, baseDir: options.cwd });
     const lint = await runLintSuite({ config, store: workspace.store, baseDir: options.cwd });
+    if (report.planId && (await workspace.store.getPlan(report.planId))?.status === 'planned') {
+      await workspace.store.updatePlanStatus(report.planId, 'applied');
+    }
     await markRecovered(options.cwd, report.runId);
 
     options.out(

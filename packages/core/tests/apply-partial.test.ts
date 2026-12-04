@@ -7,6 +7,7 @@ import { parseConfig } from '@lintwiki/core/config/schema';
 import { buildPlan } from '@lintwiki/core/plan/build-plan';
 import { applyPlan } from '@lintwiki/core/apply/apply-plan';
 import { SqliteStore } from '@lintwiki/storage/store';
+import { readJournal } from '@lintwiki/core/recovery/journal';
 import type { StorePort } from '@lintwiki/core/ports/store';
 
 const directories: string[] = [];
@@ -74,6 +75,28 @@ describe('apply partial success', () => {
     expect(result.partialFailure?.stage).toBe('lint');
     expect(result.runId).toBeTruthy();
     expect(await base.listPages()).toHaveLength(1);
+    await base.close();
+  });
+
+  it('计划状态收口失败保留可恢复 journal，不伪装为已完成', async () => {
+    const ws = await setup();
+    const base = new SqliteStore({ filename: join(ws.root, '.lintwiki', 'index.sqlite') });
+    const plan = await buildPlan({ config: ws.config, store: base, baseDir: ws.root });
+    const store = new Proxy(base as unknown as StorePort, {
+      get(target, property) {
+        if (property === 'updatePlanStatus') {
+          return async () => { throw new Error('模拟计划收口失败'); };
+        }
+        const value = Reflect.get(target, property, target) as unknown;
+        return typeof value === 'function' ? (value as (...args: unknown[]) => unknown).bind(target) : value;
+      },
+    });
+    const result = await applyPlan({ config: ws.config, store, planId: plan.id, baseDir: ws.root });
+    expect(result.requiresDoctor).toBe(true);
+    expect(result.partialFailure?.stage).toBe('finalize');
+    expect((await base.getPlan(plan.id))?.status).toBe('planned');
+    if (!result.runId) throw new Error('missing recovery run');
+    expect(await readJournal(ws.root, result.runId)).toMatchObject({ kind: 'ok', journal: { status: 'failed_recoverable' } });
     await base.close();
   });
 });
