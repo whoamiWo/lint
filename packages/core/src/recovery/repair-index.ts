@@ -8,6 +8,8 @@ import { splitLines } from '../markdown/lines.js';
 import { parseSourceAnnotation } from '../markdown/source-ref.js';
 import { resolvePageKey } from '../mapping/page-key.js';
 import { assertUniquePageKeys, pageKeyFromMarkdownPath } from '../mapping/wiki-files.js';
+import { isRealPathWithin } from '../fs/path-guard';
+import { LintWikiError } from '../errors/codes.js';
 import type { StorePort } from '../ports/store.js';
 
 export interface RepairIndexResult {
@@ -34,7 +36,9 @@ export async function repairIndex(options: {
   let sources = 0;
 
   for (const file of scannedSources) {
-    const raw = await readFile(join(sourcesDir, file.path), 'utf8');
+    const sourcePath = join(sourcesDir, file.path);
+    if (!isRealPathWithin(sourcesDir, sourcePath)) throw new LintWikiError('CONFIG_INVALID', { details: { path: file.path } });
+    const raw = await readFile(sourcePath, 'utf8');
     const frontmatter = parseFrontmatter(raw);
     const mapping = resolvePageKey({
       relativePath: file.path,
@@ -75,7 +79,9 @@ export async function repairIndex(options: {
   const collected: { pageKey: string; path: string; raw: string }[] = [];
   for (const file of scannedPages) {
     const pageKey = pageKeyFromMarkdownPath(file.path);
-    const raw = await readFile(join(wikiDir, file.path), 'utf8');
+    const pagePath = join(wikiDir, file.path);
+    if (!isRealPathWithin(wikiDir, pagePath)) throw new LintWikiError('CONFIG_INVALID', { details: { path: file.path } });
+    const raw = await readFile(pagePath, 'utf8');
     collected.push({ pageKey, path: file.path, raw });
     await options.store.upsertPage({
       pageKey,

@@ -8,6 +8,7 @@ import { assertUniquePageKeys } from '../src/mapping/wiki-files';
 import { runLintSuite } from '../src/lint/run-suite';
 import { buildPlan } from '../src/plan/build-plan';
 import { SqliteStore } from '@lintwiki/storage/store';
+import { isRealPathWithin } from '../src/fs/path-guard';
 import * as scanModule from '../src/markdown/scan';
 
 describe('归一化 pageKey 冲突（S7.89）', () => {
@@ -43,6 +44,24 @@ describe('归一化 pageKey 冲突（S7.89）', () => {
       const config = parseConfig({ sources: 'sources', wiki: 'wiki' });
       await expect(buildPlan({ config, store, baseDir: root })).rejects.toThrow('对应多个文件');
     } finally { await store.close(); await rm(root, { recursive: true, force: true }); }
+  });
+
+  it('repairIndex 拒绝 Wiki 符号链接文件读取站外内容', async () => {
+    vi.spyOn(scanModule, 'scanMarkdown').mockResolvedValue([]).mockResolvedValueOnce([]).mockResolvedValueOnce([
+      { path: 'leak.md', contentHash: '1', size: 1, mtimeMs: 1 },
+    ]);
+    const root = await mkdtemp(join(tmpdir(), 'lintwiki-s800-'));
+    const outside = await mkdtemp(join(tmpdir(), 'lintwiki-s800-outside-'));
+    const store = new SqliteStore({ filename: join(root, '.lintwiki', 'index.sqlite') });
+    try {
+      await mkdir(join(root, 'sources'), { recursive: true });
+      await mkdir(join(root, 'wiki'), { recursive: true });
+      await writeFile(join(outside, 'secret.md'), '# secret\n');
+      const { symlink } = await import('node:fs/promises');
+      await symlink(join(outside, 'secret.md'), join(root, 'wiki', 'leak.md'), 'file');
+      await expect(repairIndex({ config: parseConfig({ sources: 'sources', wiki: 'wiki' }), store, baseDir: root }))
+        .rejects.toMatchObject({ code: 'CONFIG_INVALID' });
+    } finally { await store.close(); await rm(root, { recursive: true, force: true }); await rm(outside, { recursive: true, force: true }); }
   });
 
   it('重建索引清除已删除来源对应的孤立候选结论', async () => {
