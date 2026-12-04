@@ -25,7 +25,7 @@ describe('恢复流程尊重 config.wiki 目录名', () => {
     const docs = join(root, 'docs');
     await mkdir(docs, { recursive: true });
     await writeFile(join(docs, 'a.md'), '# A\n', 'utf8');
-    await writeFile(join(docs, '.lintwiki-tmp-x.md'), '# A\n', 'utf8');
+    await writeFile(join(docs, 'a.md.lintwiki-tmp-00000000-0000-4000-8000-000000000000'), 'partial');
 
     await createJournal(root, {
       runId: 'r-docs',
@@ -37,7 +37,7 @@ describe('恢复流程尊重 config.wiki 目录名', () => {
     const report = await inspectRecovery(root, { runId: 'r-docs', wikiDir: docs });
     expect(report.status).toBe('not_applied');
     expect(report.tempFiles).toHaveLength(1);
-    expect(report.tempFiles[0]?.endsWith('.lintwiki-tmp-x.md')).toBe(true);
+    expect(report.tempFiles[0]?.endsWith('a.md.lintwiki-tmp-00000000-0000-4000-8000-000000000000')).toBe(true);
 
     const found = await findTempFiles(root, docs);
     expect(found).toHaveLength(1);
@@ -47,7 +47,7 @@ describe('恢复流程尊重 config.wiki 目录名', () => {
     const root = await mkdtemp(join(tmpdir(), 'lintwiki-wikidir-default-'));
     directories.push(root);
     await mkdir(join(root, 'wiki'), { recursive: true });
-    await writeFile(join(root, 'wiki', '.lintwiki-tmp-y.md'), 'x', 'utf8');
+    await writeFile(join(root, 'wiki', 'a.md.lintwiki-tmp-00000000-0000-4000-8000-000000000000'), 'x');
     expect(await findTempFiles(root)).toHaveLength(1);
   });
 });

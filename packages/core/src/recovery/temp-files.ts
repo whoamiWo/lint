@@ -2,8 +2,8 @@ import { existsSync } from 'node:fs';
 import { readdir, rm, stat } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 
-/** 原子写入用的临时文件标记，与 apply/apply-plan.ts、slice/apply.ts 保持一致。 */
-const TEMP_MARKER = '.lintwiki-tmp-';
+/** 只允许 writeFileAtomic 实际生成的 `<目标>.lintwiki-tmp-<UUID>` 命名。 */
+const TEMP_FILE = /\.lintwiki-tmp-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /** 递归列出 wiki 目录下的临时文件（绝对路径）。 */
 export async function findTempFiles(root: string, wikiDir?: string): Promise<string[]> {
@@ -18,7 +18,7 @@ export async function findTempFiles(root: string, wikiDir?: string): Promise<str
         await walk(target);
         continue;
       }
-      if (entry.name.includes(TEMP_MARKER)) result.push(target);
+      if (TEMP_FILE.test(entry.name)) result.push(target);
     }
   }
 

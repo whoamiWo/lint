@@ -104,7 +104,7 @@ describe('恢复检查 inspectRecovery', () => {
     // 临时文件是写写中断的残留，可安全自动清理（见 recovery/temp-files.ts）。
     // 旧行为把它当阻断条件，于是一次强杀进程就让恢复永久不可用。
     const root = await setupWorkspace({ 'a.md': 'new\n' });
-    await writeFile(join(root, 'wiki', 'a.md.lintwiki-tmp-123'), 'partial');
+    await writeFile(join(root, 'wiki', 'a.md.lintwiki-tmp-00000000-0000-4000-8000-000000000000'), 'partial');
     await createJournal(root, {
       runId: 'r5',
       planId: 'p5',

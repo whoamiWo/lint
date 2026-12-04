@@ -31,7 +31,7 @@ describe('残留临时文件', () => {
     // 一次强杀进程就让恢复功能永久不可用，用户只能手工找文件删。
     const root = await setup();
     await writeFile(join(root, 'wiki', 'a.md'), 'new\n');
-    await writeFile(join(root, 'wiki', 'a.md.lintwiki-tmp-123'), 'partial');
+    await writeFile(join(root, 'wiki', 'a.md.lintwiki-tmp-00000000-0000-4000-8000-000000000000'), 'partial');
     await createJournal(root, {
       runId: 'r-temp',
       planId: 'p',
@@ -50,8 +50,8 @@ describe('残留临时文件', () => {
     const root = await setup();
     await writeFile(join(root, 'wiki', 'a.md'), '# A\n');
     await writeFile(join(root, 'wiki', 'topics', 'b.md'), '# B\n');
-    await writeFile(join(root, 'wiki', 'a.md.lintwiki-tmp-1'), 'x');
-    await writeFile(join(root, 'wiki', 'topics', 'b.md.lintwiki-tmp-2'), 'y');
+    await writeFile(join(root, 'wiki', 'a.md.lintwiki-tmp-00000000-0000-4000-8000-000000000001'), 'x');
+    await writeFile(join(root, 'wiki', 'topics', 'b.md.lintwiki-tmp-00000000-0000-4000-8000-000000000002'), 'y');
 
     const removed = await cleanupTempFiles(root);
 
@@ -59,6 +59,16 @@ describe('残留临时文件', () => {
     expect(await readdir(join(root, 'wiki'))).toEqual(['a.md', 'topics']);
     expect(await readdir(join(root, 'wiki', 'topics'))).toEqual(['b.md']);
     expect(existsSync(join(root, 'wiki', 'a.md'))).toBe(true);
+  });
+
+  it('名称相似的用户备份不是本程序临时文件，绝不能删除', async () => {
+    const root = await setup();
+    const backup = join(root, 'wiki', 'notes.lintwiki-tmp-backup.txt');
+    await writeFile(backup, '用户备份');
+    await writeFile(join(root, 'wiki', 'a.md.lintwiki-tmp-123'), '旧命名示例');
+
+    expect(await cleanupTempFiles(root)).toBe(0);
+    expect(await readdir(join(root, 'wiki'))).toEqual(['a.md.lintwiki-tmp-123', 'notes.lintwiki-tmp-backup.txt', 'topics']);
   });
 
   it('没有临时文件时返回 0，不报错', async () => {
