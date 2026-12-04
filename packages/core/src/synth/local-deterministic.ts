@@ -21,7 +21,8 @@ export interface ExtractOptions {
 
 const DEFAULT_MAX_ENTRIES = 50;
 const DEFAULT_MAX_ENTRY_LENGTH = 400;
-const H2 = /^##[ \t]+(.+?)[ \t]*$/;
+const H1 = /^ {0,3}#[ \t]+/;
+const H2 = /^ {0,3}##[ \t]+(.+?)[ \t]*$/;
 // 无序列表（- * +）与有序列表（1. / 2)）都算要点：中文笔记大量用有序列表，
 // 只认 -/* 会让整篇笔记静默生成空页面。
 const LIST_ITEM = /^[ \t]{0,4}(?:[-*+]|\d{1,9}[.)])[ \t]+(.*)$/;
@@ -125,7 +126,7 @@ export function extractEntries(
       inSection = true;
       continue;
     }
-    if (/^#[ \t]+/.test(line)) {
+    if (H1.test(line)) {
       // 文档标题本身也开一个要点区域：标题之后、下一个二级标题之前的列表
       // 视为该文档的要点。标题之前（前言区）的列表仍不抽取。
       inSection = true;
@@ -149,7 +150,7 @@ export function extractEntries(
 
   const title =
     frontmatter.data.title?.trim() ||
-    (lines.find((line) => /^#[ \t]+/.test(line))?.replace(/^#[ \t]+/, '').trim() ?? '') ||
+    (lines.find((line) => H1.test(line))?.replace(H1, '').trim() ?? '') ||
     setextTitle ||
     input.relativePath.replace(/\.md$/i, '');
 

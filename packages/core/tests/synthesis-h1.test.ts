@@ -35,6 +35,19 @@ describe('一级标题下的列表项', () => {
     ]);
   });
 
+  it('允许一级和二级 ATX 标题缩进零至三个空格，但不把缩进代码当标题', () => {
+    const h1 = extractEntries({ relativePath: 'a.md', raw: '  # 标题\n- 条目\n' });
+    expect(h1.title).toBe('标题');
+    expect(h1.entries).toEqual([{ text: '条目', line: 2 }]);
+
+    const h2 = extractEntries({ relativePath: 'a.md', raw: '   ## 要点\n- 条目\n' });
+    expect(h2.entries).toEqual([{ text: '条目', line: 2 }]);
+
+    const code = extractEntries({ relativePath: 'a.md', raw: '\n    # 代码标题\n    - 代码条目\n' });
+    expect(code.title).toBe('a');
+    expect(code.entries).toEqual([]);
+  });
+
   it('标题之前的列表仍是前言，不抽取', () => {
     const raw = ['- 前言条目', '# 标题', '- 正文条目'].join('\n');
     expect(extractEntries({ relativePath: 'a.md', raw }).entries).toEqual([{ text: '正文条目', line: 3 }]);
