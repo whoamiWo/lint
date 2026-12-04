@@ -174,6 +174,7 @@ export async function readJournal(root: string, runId: string): Promise<JournalR
       typeof value.updatedAt !== 'string' || !Number.isFinite(Date.parse(value.updatedAt)) ||
       !Array.isArray(value.files) || value.files.some((file) => !file || typeof file.path !== 'string' ||
         !isWithinPath(join(root, 'wiki'), resolve(root, 'wiki', file.path)) ||
+        (file.beforeHash !== undefined && file.beforeHash !== null && typeof file.beforeHash !== 'string') ||
         typeof file.afterHash !== 'string' || !['pending', 'written', 'failed'].includes(file.writeStatus))) {
       return { kind: 'corrupt', reason: 'journal 缺少必要字段或文件记录格式错误' };
     }
