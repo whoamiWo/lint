@@ -230,6 +230,10 @@ export class SqliteStore implements StorePort {
     }
   }
 
+  async transaction<T>(work: () => Promise<T>): Promise<T> {
+    return this.#db.transaction(work);
+  }
+
   async getSchemaVersion(): Promise<number> {
     const row = this.#db.getSync<Row>("SELECT value FROM meta WHERE key = 'schema_version'");
     return Number(row?.value ?? 0);

@@ -188,5 +188,7 @@ export interface StorePort {
   finishRun(id: string, status: RunStatus, summary: Record<string, unknown>): Promise<void>;
   listRuns(limit?: number): Promise<RunSnapshot[]>;
 
+  /** 可选事务边界；不支持事务的测试适配器保留顺序执行。 */
+  transaction?: <T>(work: () => Promise<T>) => Promise<T>;
   close(): Promise<void>;
 }

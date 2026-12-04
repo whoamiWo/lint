@@ -241,6 +241,7 @@ export async function applySlice(options: ApplySliceOptions): Promise<ApplySlice
         if (current !== undefined) result.updatedPages.push(pageKey);
       }
 
+    await store.transaction?.(async () => {
       await store.upsertPage({
         pageKey,
         path: pageRelative,
@@ -257,7 +258,7 @@ export async function applySlice(options: ApplySliceOptions): Promise<ApplySlice
       }
 
       for (const member of ordered) {
-        await store.upsertSource({
+      await store.upsertSource({
           path: member.file.path,
           contentHash: member.file.contentHash,
           size: member.file.size,
@@ -266,6 +267,7 @@ export async function applySlice(options: ApplySliceOptions): Promise<ApplySlice
           pageKey,
         });
       }
+    });
     }
 
     // 已从磁盘删除的来源：仅清理索引，不删除 Wiki 页面（S3 再由 Lint 提示）。

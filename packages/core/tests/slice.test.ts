@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { parseConfig } from '@lintwiki/core/config/schema';
+import type { StorePort } from '@lintwiki/core';
 import { applySlice } from '@lintwiki/core/slice/apply';
 import { SqliteStore } from '@lintwiki/storage/store';
 import { SCHEMA_VERSION } from '@lintwiki/storage/schema';
@@ -32,6 +33,28 @@ const sourceText = [
 ].join('\n');
 
 describe('S1 垂直切片集成', () => {
+  it('单页索引写入失败时回滚页面、区块和来源映射', async () => {
+    const root = await tempDir();
+    await mkdir(join(root, 'sources'), { recursive: true });
+    await mkdir(join(root, 'wiki'), { recursive: true });
+    await writeFile(join(root, 'sources', 'cache.md'), sourceText);
+    const base = new SqliteStore({ filename: join(root, '.lintwiki', 'index.sqlite') });
+    const config = parseConfig({ sources: 'sources', wiki: 'wiki', pageMapping: { strategy: 'frontmatter', frontmatterKey: 'wiki_page' } });
+    const failing = new Proxy(base as unknown as StorePort, {
+      get(target, property) {
+        if (property === 'upsertBlock') return async () => { throw new Error('block failure'); };
+        const value = Reflect.get(target, property, target) as unknown;
+        return typeof value === 'function' ? (value as (...args: unknown[]) => unknown).bind(target) : value;
+      },
+    });
+    try {
+      await expect(applySlice({ config, store: failing, baseDir: root })).rejects.toThrow('读写文件时出错。');
+      expect(await base.getPage('topics/cache')).toBeUndefined();
+      expect(await base.listBlocks('topics/cache')).toEqual([]);
+      expect(await base.listSources()).toEqual([]);
+    } finally { await base.close(); }
+  });
+
   it('source → auto blocks → SQLite 全链路，人工区保留且二次执行幂等', async () => {
     const root = await tempDir();
     const sources = join(root, 'sources');
