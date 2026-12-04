@@ -110,9 +110,14 @@ function asIssue(row: Row): LintIssueRecord {
   if (!Number.isSafeInteger(line) || line < 1) {
     throw new LintWikiError('DB_ERROR', { details: { reason: '问题行号非法。', issueId: String(row.id) } });
   }
-  const severity = row.severity === 'error' || row.severity === 'warning' ? row.severity : 'info';
-  const status: LintIssueStatus =
-    row.status === 'muted' || row.status === 'resolved' ? row.status : 'open';
+  if (row.severity !== 'error' && row.severity !== 'warning' && row.severity !== 'info') {
+    throw new LintWikiError('DB_ERROR', { details: { reason: '问题严重度非法。', issueId: String(row.id), severity: String(row.severity) } });
+  }
+  if (row.status !== 'open' && row.status !== 'muted' && row.status !== 'resolved') {
+    throw new LintWikiError('DB_ERROR', { details: { reason: '问题状态非法。', issueId: String(row.id), status: String(row.status) } });
+  }
+  const severity = row.severity;
+  const status: LintIssueStatus = row.status;
   return {
     id: String(row.id),
     ruleId: String(row.rule_id),
