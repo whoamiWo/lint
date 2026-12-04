@@ -125,6 +125,16 @@ export async function appendAdjudicationToFile(
   const lockPath = `${path}.lock`;
   const token = await acquireLock(lockPath, options.lockTimeoutMs ?? LOCK_TIMEOUT_MS, options.staleLockMs ?? STALE_LOCK_MS);
   try {
+    const existing = await readFile(path, 'utf8').catch(() => '');
+    for (const line of existing.split('\n')) {
+      if (!line.trim()) continue;
+      try {
+        const parsed = JSON.parse(line) as { id?: unknown };
+        if (parsed.id === event.id) return;
+      } catch {
+        // 保留损坏行；lastByte 会先补换行，避免新事件被粘进去。
+      }
+    }
     // 自愈：上一行末尾的换行缺失时（手工编辑/崩溃），新事件会粘进旧行，
     // 导致解析器同时丢弃两条裁决。追加前先补齐。
     const tail = await lastByte(path);

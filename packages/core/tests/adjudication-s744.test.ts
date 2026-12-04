@@ -50,8 +50,8 @@ describe('追加日志自愈（S7.44）', () => {
     const root = tempRoot();
     const path = join(root, 'adjudications.jsonl');
     // 模拟崩溃留下的半截行（没有结尾换行）。
-    writeFileSync(path, JSON.stringify(event('claim:old', 'reject')));
-    await appendAdjudicationToFile(path, event('claim:new', 'reject'));
+    writeFileSync(path, JSON.stringify({ ...event('claim:old', 'reject'), id: 'e-old' }));
+    await appendAdjudicationToFile(path, { ...event('claim:new', 'reject'), id: 'e-new' });
     const events = parseAdjudications(readFileText(path));
     expect(events).toHaveLength(2);
     expect(events.map((item) => item.targetKey).sort()).toEqual(['claim:new', 'claim:old']);

@@ -26,6 +26,15 @@ function event(index: number): AdjudicationEvent {
 }
 
 describe('JSONL 原子追加', () => {
+  it('相同事件 ID 幂等重试，不重复写入', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'lintwiki-append-'));
+    directories.push(root);
+    const path = join(root, 'adjudications.jsonl');
+    await appendAdjudicationToFile(path, event(1));
+    await appendAdjudicationToFile(path, event(1));
+    expect(parseAdjudications(await readFile(path, 'utf8'))).toHaveLength(1);
+  });
+
   it('并发追加 50 条事件不丢失、不覆盖', async () => {
     const root = await mkdtemp(join(tmpdir(), 'lintwiki-append-'));
     directories.push(root);

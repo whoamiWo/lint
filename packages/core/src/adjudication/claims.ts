@@ -222,6 +222,13 @@ export async function applyConflictDecision(options: {
 
   if (!issue) return { event, issueUpdated: false, rejected };
   const status = options.decision === 'resolve' ? 'resolved' : options.decision === 'dismiss' ? 'muted' : 'open';
-  await options.store.setIssueStatus(issue.id, status);
+  try {
+    await options.store.setIssueStatus(issue.id, status);
+  } catch (error) {
+    // 与单条 issue 裁决一致：JSONL 已提交但状态投影失败时必须可重试修复。
+    // append 同一事件 ID 的幂等实现可跳过重复事件，只重放状态更新。
+    await options.append(event);
+    throw error;
+  }
   return { event, issueUpdated: issue.status !== status, rejected };
 }
