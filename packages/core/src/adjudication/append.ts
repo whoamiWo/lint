@@ -47,6 +47,17 @@ export async function releaseLock(lockPath: string, token: string): Promise<void
   }
 }
 
+export async function reclaimStaleLock(lockPath: string, expected: string): Promise<boolean> {
+  try {
+    const current = await readFile(lockPath, 'utf8');
+    if (current.trim() !== expected) return false;
+    await rm(lockPath, { force: true });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 async function lockAgeMs(lockPath: string): Promise<number | undefined> {
   try {
     const info = await stat(lockPath);
@@ -69,7 +80,8 @@ async function acquireLock(lockPath: string, timeoutMs: number, staleMs: number)
     const age = await lockAgeMs(lockPath);
     if (age !== undefined && age > staleMs) {
       // 崩溃残留：先删掉，下一轮重新独占创建。
-      await rm(lockPath, { force: true });
+      const observed = await readFile(lockPath, 'utf8');
+      if (!await reclaimStaleLock(lockPath, observed.trim())) continue;
       continue;
     }
     if (Date.now() - startedAt > timeoutMs) {
