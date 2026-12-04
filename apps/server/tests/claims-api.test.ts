@@ -47,6 +47,17 @@ describe('claims API', () => {
     expect(result.status).toBe(404);
   });
 
+  it('非法 note 在裁决写入前返回 400', async () => {
+    const ws = await workspace();
+    const result = await handleApi(ws, {
+      method: 'POST',
+      path: '/api/claims/adjudicate',
+      body: { claimKey: 'x', decision: 'accept', note: { bad: true } },
+    });
+    expect(result.status).toBe(400);
+    expect(result.body).toMatchObject({ code: 'CONFIG_INVALID', details: { field: 'note' } });
+  });
+
   it('非法 decision 返回 400', async () => {
     const ws = await workspace();
     const result = await handleApi(ws, {

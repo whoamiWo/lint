@@ -151,4 +151,15 @@ describe('冲突 API', () => {
     });
     expect(result.status).toBe(400);
   });
+
+  it('非字符串 note 不会写入冲突裁决', async () => {
+    const { workspace } = await seeded();
+    const result = await handleApi(workspace, {
+      method: 'POST', path: '/api/conflicts/adjudicate',
+      body: { conflictKey: 'x', winnerClaimKey: 'y', note: { bad: true } },
+    });
+    expect(result.status).toBe(400);
+    expect(result.body).toMatchObject({ code: 'CONFIG_INVALID', details: { field: 'note' } });
+    await expect(readFile(join(workspace.root, '.lintwiki', 'adjudications.jsonl'), 'utf8')).rejects.toThrow();
+  });
 });

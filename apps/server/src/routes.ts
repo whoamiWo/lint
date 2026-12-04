@@ -64,6 +64,20 @@ function fail(code: keyof typeof ERROR_HTTP_STATUS, details?: Record<string, unk
   };
 }
 
+function adjudicationTextError(body: unknown): ApiResult | undefined {
+  if (typeof body !== 'object' || body === null || Array.isArray(body)) {
+    return fail('CONFIG_INVALID', { field: 'body' });
+  }
+  const request = body as { actor?: unknown; note?: unknown };
+  if (request.actor !== undefined && typeof request.actor !== 'string') {
+    return fail('CONFIG_INVALID', { field: 'actor' });
+  }
+  if (request.note !== undefined && typeof request.note !== 'string') {
+    return fail('CONFIG_INVALID', { field: 'note' });
+  }
+  return undefined;
+}
+
 export function adjudicationPath(workspace: Workspace): string {
   return join(workspace.root, '.lintwiki', 'adjudications.jsonl');
 }
@@ -208,6 +222,8 @@ async function getIssue(workspace: Workspace, issueId: string): Promise<ApiResul
 }
 
 async function adjudicate(workspace: Workspace, issueId: string, body: unknown): Promise<ApiResult> {
+  const textError = adjudicationTextError(body);
+  if (textError) return textError;
   const request = (body ?? {}) as AdjudicationRequest;
   const allowed: AdjudicationDecision[] = ['accept', 'reject', 'merge', 'defer', 'mute'];
   if (!allowed.includes(request.decision)) return fail('CONFIG_INVALID', { field: 'decision' });
@@ -459,6 +475,8 @@ async function listClaims(workspace: Workspace): Promise<ApiResult> {
 }
 
 async function adjudicateClaim(workspace: Workspace, body: unknown): Promise<ApiResult> {
+  const textError = adjudicationTextError(body);
+  if (textError) return textError;
   const request = (body ?? {}) as { claimKey?: string; decision?: AdjudicationDecision; note?: string };
   if (!request.claimKey) return fail('CONFIG_INVALID', { field: 'claimKey' });
   if (request.decision !== 'accept' && request.decision !== 'reject') {
@@ -507,6 +525,8 @@ async function listConflicts(workspace: Workspace): Promise<ApiResult> {
 }
 
 async function adjudicateConflict(workspace: Workspace, body: unknown): Promise<ApiResult> {
+  const textError = adjudicationTextError(body);
+  if (textError) return textError;
   const request = (body ?? {}) as { conflictKey?: string; winnerClaimKey?: string; note?: string };
   if (!request.conflictKey || !request.winnerClaimKey) {
     return fail('CONFIG_INVALID', { field: !request.conflictKey ? 'conflictKey' : 'winnerClaimKey' });

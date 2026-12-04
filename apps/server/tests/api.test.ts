@@ -125,6 +125,15 @@ describe('本地 API', () => {
     expect(target).toBeDefined();
     if (!target) throw new Error('缺少测试用问题');
 
+    const invalid = await api.post(`/api/issues/${target.id}/adjudicate`, {
+      decision: 'mute', note: { bad: true }, actor: ['bad'],
+    });
+    expect(invalid.status).toBe(400);
+    expect(invalid.body).toMatchObject({ code: 'CONFIG_INVALID', details: { field: 'actor' } });
+    const before = await api.get('/api/issues');
+    expect((before.body.issues as Array<{ id: string; status: string }>)
+      .find((issue) => issue.id === target.id)?.status).toBe('open');
+
     const adjudicated = await api.post(`/api/issues/${target.id}/adjudicate`, {
       decision: 'mute',
       note: '这是已知问题',
