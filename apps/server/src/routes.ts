@@ -250,10 +250,11 @@ async function adjudicate(workspace: Workspace, issueId: string, body: unknown):
   };
 
   const path = adjudicationPath(workspace);
+  await workspace.store.setIssueStatus(issueId, DECISION_TO_STATUS[request.decision]);
+  // 先提交状态，避免状态失败却提前写入裁决、重试被 mute 事件拦住。
+
   // 只追加，不整文件重写：避免两个请求并发时互相覆盖。
   await appendAdjudicationToFile(path, event);
-
-  await workspace.store.setIssueStatus(issueId, DECISION_TO_STATUS[request.decision]);
 
   return ok({ ok: true, event, status: DECISION_TO_STATUS[request.decision] });
 }
