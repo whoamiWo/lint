@@ -221,7 +221,22 @@ async function runApplyPlan(input: RunApplyPlanInput): Promise<ApplyPlanResult> 
     for (const change of plan.changedSources.filter((item) => item.kind === 'deleted')) {
       await store.deleteSource(change.path);
     }
-    for (const page of writablePages) {
+    for (const page of plan.pages) {
+      for (const sourcePath of page.sourcePaths) {
+        const hash = currentHashes[sourcePath];
+        if (!hash) continue;
+        const existing = await store.getSource(sourcePath);
+        const file = scanned.find((item) => item.path === sourcePath);
+        await store.upsertSource({
+          path: sourcePath,
+          contentHash: hash,
+          size: file?.size ?? existing?.size ?? 0,
+          mtimeMs: file?.mtimeMs ?? existing?.mtimeMs ?? 0,
+          title: existing?.title ?? null,
+          pageKey: page.pageKey,
+        });
+      }
+      if (!writablePages.includes(page)) continue;
       if (page.nextPageText === null) continue;
       await store.upsertPage({
         pageKey: page.pageKey,

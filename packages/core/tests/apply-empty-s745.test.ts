@@ -39,4 +39,24 @@ describe('零写入的 apply（S7.45）', () => {
       await store.close();
     }
   });
+
+  it('noop 计划也收敛来源索引，下一次预览不重复变更', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'lintwiki-s791-noop-'));
+    directories.push(root);
+    await mkdir(join(root, 'sources'), { recursive: true });
+    await mkdir(join(root, 'wiki'), { recursive: true });
+    await writeFile(join(root, 'sources', 'note.md'), '# 笔记\n\n- 条目一\n');
+    await writeFile(join(root, 'wiki', 'note.md'), '# 笔记\n\n人工内容\n');
+    const config = parseConfig({ version: 1, sources: 'sources', wiki: 'wiki', pageMapping: { strategy: 'directory' } });
+    const store = new SqliteStore({ filename: join(root, '.lintwiki', 'index.sqlite') });
+    try {
+      const plan = await buildPlan({ config, store, baseDir: root });
+      expect(plan.pages.some((page) => page.pageKey === 'note')).toBe(true);
+      const result = await applyPlan({ config, store, planId: plan.id, baseDir: root });
+      expect(result.writtenFiles).toEqual([]);
+      expect((await store.getSource('note.md'))?.pageKey).toBe('note');
+      const next = await buildPlan({ config, store, baseDir: root });
+      expect(next.changedSources).toEqual([]);
+    } finally { await store.close(); }
+  });
 });
