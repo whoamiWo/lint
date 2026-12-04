@@ -49,7 +49,7 @@ export async function cleanupTempFiles(root: string, wikiDir?: string, relativeP
     try {
       // 只删普通文件，避免误删同名目录。
       const info = await stat(file);
-      if (!info.isFile()) continue;
+      if (!info.isFile() || !isRealPathWithin(wikiRoot, file)) continue;
       await rm(file, { force: true });
       removed += 1;
     } catch {
