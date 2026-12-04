@@ -100,7 +100,9 @@ export async function runDoctorCommand(options: DoctorOptions): Promise<number> 
 
     // 安全恢复：先把写写中断留下的临时文件清掉，再依据磁盘 Markdown 重建派生索引，最后重跑 L0。
     const { cleanupTempFiles } = await import('@lintwiki/core/recovery/temp-files');
-    const removedTempFiles = await cleanupTempFiles(options.cwd, resolve(options.cwd, config.wiki));
+    const removedTempFiles = await cleanupTempFiles(
+      options.cwd, resolve(options.cwd, config.wiki), report.files.map((file) => file.path),
+    );
     const repaired = await repairIndex({ config, store: workspace.store, baseDir: options.cwd });
     const lint = await runLintSuite({ config, store: workspace.store, baseDir: options.cwd });
     if (report.planId && ['planned', 'applying'].includes((await workspace.store.getPlan(report.planId))?.status ?? '')) {

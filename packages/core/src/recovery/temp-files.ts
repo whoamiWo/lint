@@ -37,10 +37,14 @@ export async function findTempFiles(root: string, wikiDir?: string): Promise<str
  * wiki 目录里（例如用 Obsidian 打开时看到一堆垃圾文件），而且会让恢复流程
  * 一直判定为不安全，恢复功能永久不可用。
  */
-export async function cleanupTempFiles(root: string, wikiDir?: string): Promise<number> {
+export async function cleanupTempFiles(root: string, wikiDir?: string, relativePaths?: readonly string[]): Promise<number> {
   const files = await findTempFiles(root, wikiDir);
+  const wikiRoot = wikiDir ?? resolve(root, 'wiki');
+  const selected = relativePaths === undefined
+    ? files
+    : files.filter((file) => relativePaths.some((path) => file.startsWith(`${resolve(wikiRoot, path)}.lintwiki-tmp-`)));
   let removed = 0;
-  for (const file of files) {
+  for (const file of selected) {
     try {
       // 只删普通文件，避免误删同名目录。
       const info = await stat(file);

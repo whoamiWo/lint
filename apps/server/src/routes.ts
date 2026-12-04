@@ -436,7 +436,7 @@ async function recoverRun(workspace: Workspace, runId: string): Promise<ApiResul
   if (report.status !== 'recoverable') {
     return fail('RECOVERY_UNSAFE', { report });
   }
-  const removedTempFiles = await cleanupTempFiles(workspace.root, wikiDir);
+  const removedTempFiles = await cleanupTempFiles(workspace.root, wikiDir, report.files.map((file) => file.path));
   if (removedTempFiles > 0) report = await inspectRecovery(workspace.root, { runId, wikiDir });
   if (report.status !== 'recoverable') {
     return fail('RECOVERY_UNSAFE', { report });

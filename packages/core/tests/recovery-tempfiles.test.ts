@@ -61,6 +61,16 @@ describe('残留临时文件', () => {
     expect(existsSync(join(root, 'wiki', 'a.md'))).toBe(true);
   });
 
+  it('只清理当前 journal 涉及文件，保留其他并发写入的临时文件', async () => {
+    const root = await setup();
+    await writeFile(join(root, 'wiki', 'a.md.lintwiki-tmp-00000000-0000-4000-8000-000000000001'), 'x');
+    await writeFile(join(root, 'wiki', 'topics', 'b.md.lintwiki-tmp-00000000-0000-4000-8000-000000000002'), 'in flight');
+    const removed = await cleanupTempFiles(root, undefined, ['a.md']);
+    expect(removed).toBe(1);
+    expect(existsSync(join(root, 'wiki', 'a.md.lintwiki-tmp-00000000-0000-4000-8000-000000000001'))).toBe(false);
+    expect(existsSync(join(root, 'wiki', 'topics', 'b.md.lintwiki-tmp-00000000-0000-4000-8000-000000000002'))).toBe(true);
+  });
+
   it('名称相似的用户备份不是本程序临时文件，绝不能删除', async () => {
     const root = await setup();
     const backup = join(root, 'wiki', 'notes.lintwiki-tmp-backup.txt');
