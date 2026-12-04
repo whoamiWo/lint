@@ -82,6 +82,23 @@ describe('归一化 pageKey 冲突（S7.89）', () => {
     } finally { await store.close(); await rm(root, { recursive: true, force: true }); await rm(outside, { recursive: true, force: true }); }
   });
 
+  it('runLintSuite 拒绝 Wiki 符号链接越界', async () => {
+    vi.spyOn(scanModule, 'scanMarkdown').mockResolvedValue([
+      { path: 'leak.md', contentHash: '1', size: 1, mtimeMs: 1 },
+    ]);
+    const root = await mkdtemp(join(tmpdir(), 'lintwiki-s802-'));
+    const outside = await mkdtemp(join(tmpdir(), 'lintwiki-s802-outside-'));
+    const store = new SqliteStore({ filename: join(root, '.lintwiki', 'index.sqlite') });
+    try {
+      await mkdir(join(root, 'wiki'), { recursive: true });
+      await writeFile(join(outside, 'secret.md'), '# secret\n');
+      const { symlink } = await import('node:fs/promises');
+      await symlink(join(outside, 'secret.md'), join(root, 'wiki', 'leak.md'), 'file');
+      await expect(runLintSuite({ config: parseConfig({ sources: 'sources', wiki: 'wiki' }), store, baseDir: root }))
+        .rejects.toMatchObject({ code: 'CONFIG_INVALID' });
+    } finally { await store.close(); await rm(root, { recursive: true, force: true }); await rm(outside, { recursive: true, force: true }); }
+  });
+
   it('重建索引清除已删除来源对应的孤立候选结论', async () => {
     const root = await mkdtemp(join(tmpdir(), 'lintwiki-s799-'));
     const store = new SqliteStore({ filename: join(root, '.lintwiki', 'index.sqlite') });

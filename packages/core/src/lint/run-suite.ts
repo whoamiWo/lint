@@ -11,6 +11,7 @@ import type { PlanPage } from '../plan/types.js';
 import type { NewLintIssue, StorePort } from '../ports/store.js';
 import { assertUniquePageKeys, pageKeyFromMarkdownPath } from '../mapping/wiki-files.js';
 import { LintWikiError } from '../errors/codes.js';
+import { isRealPathWithin } from '../fs/path-guard.js';
 
 export interface RunLintSuiteOptions {
   config: LintWikiConfig;
@@ -83,7 +84,11 @@ export async function runLintSuite(options: RunLintSuiteOptions): Promise<LintSu
 
   for (const pageKey of scopeKeys) {
     const pagePath = options.planPages?.find((page) => page.pageKey === pageKey)?.pagePath ?? pathByPageKey.get(pageKey) ?? `${pageKey}.md`;
-    const text = await readFile(join(wikiDir, pagePath), 'utf8');
+    const targetPath = join(wikiDir, pagePath);
+    if (!isRealPathWithin(wikiDir, targetPath)) {
+      throw new LintWikiError('CONFIG_INVALID', { detailMessage: '页面路径指向 Wiki 外。', details: { path: pagePath } });
+    }
+    const text = await readFile(targetPath, 'utf8');
     const baselineBlockKeys = new Set((await options.store.listBlocks(pageKey)).map((block) => block.blockKey));
     const pagePlan = options.planPages?.find((page) => page.pageKey === pageKey);
     const lifecycleDrafts: LintIssueDraft[] = [];
