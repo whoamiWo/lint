@@ -24,7 +24,7 @@ import { spaceCjk } from '@lintwiki/core/search/tokenize';
 
 interface Row extends Record<string, unknown> {}
 
-function persistedRelativePath(value: unknown, kind: '来源' | '页面'): string {
+function persistedRelativePath(value: unknown, kind: '来源' | '页面' | '结论'): string {
   const path = String(value);
   if (path.length === 0 || isAbsolute(path) || /^[A-Za-z]:[\\/]/.test(path) || path.split(/[\\/]/).includes('..')) {
     throw new LintWikiError('DB_ERROR', { details: { reason: `${kind}路径不是安全的相对路径。`, path } });
@@ -153,7 +153,7 @@ function asClaim(row: Row): ClaimRecord {
   }
   return {
     claimKey: String(row.claim_key), pageKey: String(row.page_key), blockKey: String(row.block_key),
-    text: String(row.text), sourcePath: String(row.source_path), startLine,
+    text: String(row.text), sourcePath: persistedRelativePath(row.source_path, '结论'), startLine,
     endLine, provider: String(row.provider), sourceHash: String(row.source_hash),
     confidence, createdAt: String(row.created_at),
     subject: String(row.subject ?? ''), predicate: String(row.predicate ?? ''), object: String(row.object ?? ''),
@@ -545,11 +545,24 @@ export class SqliteStore implements StorePort {
     issues: readonly NewLintIssue[],
     seenAt: string,
   ): Promise<{ created: number; reopened: number }> {
-    let created = 0;
-    let reopened = 0;
     this.#db.execSync('BEGIN IMMEDIATE');
     try {
-      for (const issue of issues) {
+      const result = this.#syncIssues(issues, seenAt);
+      this.#db.execSync('COMMIT');
+      return result;
+    } catch (error) {
+      this.#db.execSync('ROLLBACK');
+      throw error;
+    }
+  }
+
+  #syncIssues(
+    issues: readonly NewLintIssue[],
+    seenAt: string,
+  ): { created: number; reopened: number } {
+    let created = 0;
+    let reopened = 0;
+    for (const issue of issues) {
       let existing = this.#db.getSync<Row>('SELECT * FROM lint_issues WHERE fingerprint = ?', [
         issue.fingerprint,
       ]);
@@ -609,14 +622,24 @@ export class SqliteStore implements StorePort {
       );
       if (wasResolved && !isMuted) reopened += 1;
     }
-    this.#db.execSync('COMMIT');
+    return { created, reopened };
+  }
+
+  async reconcilePageIssues(
+    pageKey: string,
+    issues: readonly NewLintIssue[],
+    seenAt: string,
+  ): Promise<{ created: number; reopened: number; resolved: number }> {
+    this.#db.execSync('BEGIN IMMEDIATE');
+    try {
+      const synced = this.#syncIssues(issues, seenAt);
+      const resolved = this.#resolveMissingIssues(pageKey, issues.map((issue) => issue.fingerprint), seenAt);
+      this.#db.execSync('COMMIT');
+      return { ...synced, resolved };
     } catch (error) {
       this.#db.execSync('ROLLBACK');
       throw error;
     }
-
-    void pageKey;
-    return { created, reopened };
   }
 
   async resolveMissingIssues(
@@ -624,6 +647,14 @@ export class SqliteStore implements StorePort {
     fingerprints: readonly string[],
     resolvedAt: string,
   ): Promise<number> {
+    return this.#resolveMissingIssues(pageKey, fingerprints, resolvedAt);
+  }
+
+  #resolveMissingIssues(
+    pageKey: string,
+    fingerprints: readonly string[],
+    resolvedAt: string,
+  ): number {
     const placeholders = fingerprints.map(() => '?').join(',');
     const sql =
       fingerprints.length === 0

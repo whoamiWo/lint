@@ -5,7 +5,18 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { SqliteStore } from '../src/store';
 
-describe('页面路径记录（S7.76）', () => {
+describe('持久化路径记录（S7.76/S7.118）', () => {
+  it('损坏索引不能返回越界 claim 来源路径', async () => {
+    const store = new SqliteStore({ filename: ':memory:' });
+    await store.upsertClaims('p', 'claims', [{
+      claimKey: 'c', pageKey: 'p', blockKey: 'claims', text: 't', sourcePath: '../outside.md',
+      startLine: 1, endLine: 1, provider: 'x', sourceHash: 'h', confidence: null, createdAt: '1',
+      subject: 's', predicate: 'p', object: 'o',
+    }], { replace: true });
+    await expect(store.listAllClaims()).rejects.toMatchObject({ code: 'DB_ERROR' });
+    store.close();
+  });
+
   it('损坏索引不能返回越出 Wiki 根目录的页面路径', async () => {
     const root = await mkdtemp(join(tmpdir(), 'lintwiki-page-path-'));
     const filename = join(root, 'index.sqlite');
