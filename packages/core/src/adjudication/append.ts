@@ -1,4 +1,4 @@
-import { appendFile, mkdir, open, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { appendFile, mkdir, open, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import type { AdjudicationEvent } from './types.js';
@@ -48,12 +48,22 @@ export async function releaseLock(lockPath: string, token: string): Promise<void
 }
 
 export async function reclaimStaleLock(lockPath: string, expected: string): Promise<boolean> {
+  const takeoverPath = `${lockPath}.takeover-${process.pid}-${randomUUID()}`;
   try {
     const current = await readFile(lockPath, 'utf8');
     if (current.trim() !== expected) return false;
-    await rm(lockPath, { force: true });
+    // 同一路径的原子 rename 接管：此后新持有者无法创建锁；
+    // 即使此前发生过 ABA，也必须核对被移动文件，而不能删除新锁。
+    await rename(lockPath, takeoverPath);
+    const claimed = await readFile(takeoverPath, 'utf8');
+    if (claimed.trim() !== expected) {
+      await rename(takeoverPath, lockPath).catch(() => undefined);
+      return false;
+    }
+    await rm(takeoverPath, { force: true });
     return true;
   } catch {
+    await rm(takeoverPath, { force: true }).catch(() => undefined);
     return false;
   }
 }

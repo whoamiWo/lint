@@ -10,6 +10,15 @@ afterEach(async () => {
 });
 
 describe('裁决锁陈旧接管', () => {
+  it('成功接管时原子移走旧锁，再删除私有接管文件', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'lintwiki-lock-'));
+    directories.push(root);
+    const lock = join(root, 'adjudications.jsonl.lock');
+    await writeFile(lock, 'old-owner\n');
+    expect(await reclaimStaleLock(lock, 'old-owner')).toBe(true);
+    await expect(readFile(lock, 'utf8')).rejects.toMatchObject({ code: 'ENOENT' });
+  });
+
   it('锁身份变化时不接管或删除新持有者的锁', async () => {
     const root = await mkdtemp(join(tmpdir(), 'lintwiki-lock-'));
     directories.push(root);
