@@ -435,8 +435,15 @@ export class SqliteStore implements StorePort {
   }
 
   async indexPageText(pageKey: string, path: string, raw: string): Promise<void> {
-    this.#db.runSync('DELETE FROM page_fts WHERE page_key = ?', [pageKey]);
-    this.#db.runSync('INSERT INTO page_fts(page_key, body, raw) VALUES (?, ?, ?)', [pageKey, spaceCjk(raw), raw]);
+    this.#db.execSync('BEGIN IMMEDIATE');
+    try {
+      this.#db.runSync('DELETE FROM page_fts WHERE page_key = ?', [pageKey]);
+      this.#db.runSync('INSERT INTO page_fts(page_key, body, raw) VALUES (?, ?, ?)', [pageKey, spaceCjk(raw), raw]);
+      this.#db.execSync('COMMIT');
+    } catch (error) {
+      this.#db.execSync('ROLLBACK');
+      throw error;
+    }
   }
 
   async searchPages(matchQuery: string, limit = 50): Promise<import('@lintwiki/core/ports/store').SearchDocMatch[]> {

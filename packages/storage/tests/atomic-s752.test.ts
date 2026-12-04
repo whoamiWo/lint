@@ -46,6 +46,19 @@ describe('存储原子性（S7.52）', () => {
     expect(await store.listClaims('p')).toHaveLength(1);
     db.close(); store.close();
   });
+  it('单页搜索索引更新失败保留旧内容', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'lw52-')); const file = join(root, 'x.db');
+    const store = new SqliteStore({ filename: file });
+    await store.indexPageText('p', 'p.md', 'old');
+    const db = new DatabaseSync(file);
+    db.exec('DROP TABLE page_fts');
+    db.exec('CREATE TABLE page_fts(page_key TEXT, body TEXT, raw TEXT)');
+    db.prepare('INSERT INTO page_fts(page_key, body, raw) VALUES (?, ?, ?)').run('p', 'old', 'old');
+    db.exec("CREATE TRIGGER bad_fts_insert BEFORE INSERT ON page_fts WHEN NEW.raw='new' BEGIN SELECT RAISE(ABORT,'bad'); END;");
+    await expect(store.indexPageText('p', 'p.md', 'new')).rejects.toThrow();
+    expect(db.prepare('SELECT raw FROM page_fts WHERE page_key = ?').get('p')).toEqual({ raw: 'old' });
+    db.close(); store.close();
+  });
   it('未知 runId 不能完成', async () => {
     const store = new SqliteStore({ filename: ':memory:' });
     await expect(store.finishRun('missing', 'success', {})).rejects.toMatchObject({ code: 'DB_ERROR' }); store.close();
