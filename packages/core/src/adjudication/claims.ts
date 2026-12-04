@@ -159,6 +159,9 @@ export async function applyConflictDecision(options: {
       throw new Error('冲突裁决缺少胜方或成员列表。');
     }
     const winner = options.winner;
+    if (!options.members.some((member) => member.claimKey === winner.claimKey)) {
+      throw new Error('冲突裁决胜方不属于成员列表。');
+    }
     await options.append({
       id: randomUUID(),
       targetType: 'claim',

@@ -144,6 +144,19 @@ describe('冲突键统一（S7.44）', () => {
 });
 
 describe('冲突裁决的统一终态（S7.44）', () => {
+  it('胜方不属于冲突组时在写事件前拒绝', async () => {
+    const root = tempRoot();
+    const store = new SqliteStore({ filename: join(root, '.lintwiki', 'index.sqlite') });
+    try {
+      await expect(applyConflictDecision({
+        events: [], pageKey: 'p', conflictKey: 'c', decision: 'resolve', store,
+      append: async () => { throw new Error('不应写入'); },
+      winner: { claimKey: 'outsider', text: 'x', sourcePath: 'a.md', startLine: 1, endLine: 1, provider: 'x' },
+      members: [{ claimKey: 'member', text: 'y', sourcePath: 'a.md', startLine: 2, endLine: 2, provider: 'x' }],
+      })).rejects.toThrow('胜方不属于成员列表');
+    } finally { await store.close(); }
+  });
+
   it('applyConflictDecision 同时写裁决事件、携带 note、并立即关闭对应问题', async () => {
     const root = tempRoot();
     const store = new SqliteStore({ filename: join(root, '.lintwiki', 'index.sqlite') });
