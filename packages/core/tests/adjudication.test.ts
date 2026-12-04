@@ -69,6 +69,11 @@ describe('裁决事件 JSONL', () => {
     }))}\n`)).toHaveLength(1);
   });
 
+  it('非法 legacyTargetKeys 不得污染折叠', () => {
+    const invalid = { ...event(), legacyTargetKeys: [null, '', 42] };
+    expect(parseAdjudications(`${JSON.stringify(invalid)}\n`)).toEqual([]);
+  });
+
   it('空日志解析为空数组', () => {
     expect(parseAdjudications('')).toEqual([]);
   });

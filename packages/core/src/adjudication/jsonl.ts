@@ -25,6 +25,8 @@ export function parseAdjudications(content: string): AdjudicationEvent[] {
         || (decision !== 'accept' && decision !== 'reject' && decision !== 'merge' && decision !== 'defer' && decision !== 'mute' && decision !== 'resolve')
         || typeof parsed.id !== 'string' || typeof parsed.actor !== 'string' || typeof parsed.note !== 'string'
         || typeof parsed.evidenceSnapshotHash !== 'string' || typeof parsed.createdAt !== 'string'
+        || (parsed.legacyTargetKeys !== undefined && (!Array.isArray(parsed.legacyTargetKeys) ||
+          parsed.legacyTargetKeys.some((key) => typeof key !== 'string' || key.trim().length === 0)))
         || !validClaimPayload(parsed.payload)) continue;
       events.push(parsed as AdjudicationEvent);
     } catch {
