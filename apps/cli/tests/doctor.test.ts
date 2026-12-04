@@ -123,6 +123,25 @@ describe('doctor 命令', () => {
     expect(output.stdout()).not.toContain('没有发现待恢复记录');
   });
 
+  it('结构损坏的 journal 不阻断其他待恢复记录的总览', async () => {
+    const root = await workspace();
+    await mkdir(join(root, '.lintwiki', 'recovery'), { recursive: true });
+    await writeFile(join(root, '.lintwiki', 'recovery', 'run-bad.json'), JSON.stringify({
+      runId: 'bad', planId: 'p', status: 'writing', startedAt: '2026-01-01T00:00:00.000Z',
+    }));
+    await writeFile(join(root, 'wiki', 'a.md'), 'content\n');
+    await createJournal(root, {
+      runId: 'run-valid', planId: 'p1', startedAt: '2026-01-02T00:00:00.000Z',
+      files: [{ path: 'a.md', beforeHash: null, afterHash: sha256('content\n') }],
+    });
+
+    const output = capture();
+    const code = await runAsync(['doctor'], output.io, root);
+    expect(code).toBe(0);
+    expect(output.stdout()).toContain('run-valid');
+    expect(output.stdout()).not.toContain('run-bad');
+  });
+
   it('--mark-completed 对 not_applied 的记录也能安全收口，并写入 completed', async () => {
     // 回归：--mark-completed 被放在 status !== 'recoverable' 拒绝之后，
     // 最需要它的「文件未动」场景反而永远无法收口；且实际调用 markRecovered

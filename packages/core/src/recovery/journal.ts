@@ -169,6 +169,7 @@ export async function readJournal(root: string, runId: string): Promise<JournalR
     const value = JSON.parse(raw) as Partial<RecoveryJournal>;
     if (!value || typeof value.runId !== 'string' || typeof value.planId !== 'string' ||
       !['writing', 'indexed', 'completed', 'failed_recoverable', 'recovered'].includes(value.status ?? '') ||
+      typeof value.startedAt !== 'string' || typeof value.updatedAt !== 'string' ||
       !Array.isArray(value.files) || value.files.some((file) => !file || typeof file.path !== 'string' ||
         typeof file.afterHash !== 'string' || !['pending', 'written', 'failed'].includes(file.writeStatus))) {
       return { kind: 'corrupt', reason: 'journal 缺少必要字段或文件记录格式错误' };
@@ -196,22 +197,11 @@ export async function listJournalRunIds(root: string): Promise<string[]> {
 }
 
 export async function listJournalFiles(root: string): Promise<RecoveryJournal[]> {
-  const { readdir } = await import('node:fs/promises');
-  let names: string[];
-  try {
-    names = await readdir(recoveryDir(root));
-  } catch (error) {
-    if (typeof error === 'object' && error !== null && 'code' in error && error.code === 'ENOENT') return [];
-    throw error;
-  }
-
   const journals: RecoveryJournal[] = [];
-  for (const name of names.filter((item) => item.startsWith('run-') && item.endsWith('.json')).sort()) {
-    try {
-      journals.push(JSON.parse(await readFile(join(recoveryDir(root), name), 'utf8')) as RecoveryJournal);
-    } catch {
-      // 损坏的 journal 不应阻塞 doctor；保持跳过并让上层提示。
-    }
+  for (const runId of await listJournalRunIds(root)) {
+    const outcome = await readJournal(root, runId);
+    if (outcome.kind === 'ok') journals.push(outcome.journal);
+    // 损坏记录不阻断 doctor 总览；指定 --run 时仍会得到明确的损坏诊断。
   }
   return journals.sort((left, right) => {
     const leftFailed = left.status === 'failed_recoverable' ? 0 : 1;
