@@ -24,11 +24,16 @@ import { spaceCjk } from '@lintwiki/core/search/tokenize';
 
 interface Row extends Record<string, unknown> {}
 
-function asSource(row: Row): SourceSnapshot {
-  const path = String(row.path);
+function persistedRelativePath(value: unknown, kind: '来源' | '页面'): string {
+  const path = String(value);
   if (path.length === 0 || isAbsolute(path) || /^[A-Za-z]:[\\/]/.test(path) || path.split(/[\\/]/).includes('..')) {
-    throw new LintWikiError('DB_ERROR', { details: { reason: '来源路径不是安全的相对路径。', sourcePath: path } });
+    throw new LintWikiError('DB_ERROR', { details: { reason: `${kind}路径不是安全的相对路径。`, path } });
   }
+  return path;
+}
+
+function asSource(row: Row): SourceSnapshot {
+  const path = persistedRelativePath(row.path, '来源');
   return {
     path,
     contentHash: String(row.content_hash),
@@ -42,7 +47,7 @@ function asSource(row: Row): SourceSnapshot {
 function asPage(row: Row): PageSnapshot {
   return {
     pageKey: String(row.page_key),
-    path: String(row.path),
+    path: persistedRelativePath(row.path, '页面'),
     contentHash: String(row.content_hash),
     updatedAt: String(row.updated_at),
   };
