@@ -140,6 +140,7 @@ export async function handleApi(
   if (method === 'GET' && path.startsWith('/api/issues/')) return getIssue(workspace, path.slice('/api/issues/'.length));
   if (method === 'POST' && path.startsWith('/api/issues/') && path.endsWith('/adjudicate')) {
     const issueId = path.slice('/api/issues/'.length, -'/adjudicate'.length);
+    if (issueId.length === 0) return fail('CONFIG_INVALID', { field: 'issueId' });
     return adjudicate(workspace, issueId, request.body);
   }
   if (method === 'GET' && path === '/api/pages') return listPages(workspace);

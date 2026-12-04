@@ -45,6 +45,14 @@ describe('claims API', () => {
     expect(result).toMatchObject({ status: 400, body: { code: 'CONFIG_INVALID', details: { field: 'claimKey' } } });
   });
 
+  it('裁决 issueId 必须是非空字符串', async () => {
+    const ws = await workspace();
+    const result = await handleApi(ws, {
+      method: 'POST', path: '/api/issues//adjudicate', body: { decision: 'mute' },
+    });
+    expect(result).toMatchObject({ status: 400, body: { code: 'CONFIG_INVALID', details: { field: 'issueId' } } });
+  });
+
   it('未知 claimKey 返回 404', async () => {
     const ws = await workspace();
     const result = await handleApi(ws, {
