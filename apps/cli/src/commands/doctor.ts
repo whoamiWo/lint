@@ -91,7 +91,7 @@ export async function runDoctorCommand(options: DoctorOptions): Promise<number> 
       options.out('该记录已经是完成状态，无需恢复。\n');
       return 0;
     }
-    if (report.status !== 'recoverable') {
+    if (report.status !== 'recoverable' && report.status !== 'not_applied') {
       options.out(`无法自动恢复：${report.status}\n`);
       for (const blocker of report.blockers) options.out(`- ${blocker}\n`);
       options.out('未修改任何文件。\n');
@@ -106,7 +106,7 @@ export async function runDoctorCommand(options: DoctorOptions): Promise<number> 
     const repaired = await repairIndex({ config, store: workspace.store, baseDir: options.cwd });
     const lint = await runLintSuite({ config, store: workspace.store, baseDir: options.cwd });
     if (report.planId && ['planned', 'applying'].includes((await workspace.store.getPlan(report.planId))?.status ?? '')) {
-      await workspace.store.updatePlanStatus(report.planId, 'applied');
+      await workspace.store.updatePlanStatus(report.planId, report.status === 'not_applied' ? 'planned' : 'applied');
     }
     await markRecovered(options.cwd, report.runId);
 

@@ -435,18 +435,18 @@ async function recoverRun(workspace: Workspace, runId: string): Promise<ApiResul
   let report = await inspectRecovery(workspace.root, { runId, wikiDir });
   // 先判定可恢复，再清理临时文件：另一个实例可能正在用同一目录跑运行，
   // 对非可恢复（或不存在）的 runId 先行清理会误删正在进行的原子写。
-  if (report.status !== 'recoverable') {
+  if (report.status !== 'recoverable' && report.status !== 'not_applied') {
     return fail('RECOVERY_UNSAFE', { report });
   }
   const removedTempFiles = await cleanupTempFiles(workspace.root, wikiDir, report.files.map((file) => file.path));
   if (removedTempFiles > 0) report = await inspectRecovery(workspace.root, { runId, wikiDir });
-  if (report.status !== 'recoverable') {
+  if (report.status !== 'recoverable' && report.status !== 'not_applied') {
     return fail('RECOVERY_UNSAFE', { report });
   }
   const repaired = await repairIndex({ config: workspace.config, store: workspace.store, baseDir: workspace.root });
   const lint = await runLintSuite({ config: workspace.config, store: workspace.store, baseDir: workspace.root });
   if (report.planId && ['planned', 'applying'].includes((await workspace.store.getPlan(report.planId))?.status ?? '')) {
-    await workspace.store.updatePlanStatus(report.planId, 'applied');
+    await workspace.store.updatePlanStatus(report.planId, report.status === 'not_applied' ? 'planned' : 'applied');
   }
   await markRecovered(workspace.root, runId);
   return ok({ ok: true, runId, repaired, lint, removedTempFiles });

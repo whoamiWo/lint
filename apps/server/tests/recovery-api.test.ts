@@ -3,7 +3,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { createJournal, markFailed } from '@lintwiki/core/recovery/journal';
-import { ERROR_MESSAGES } from '@lintwiki/core';
+import { ERROR_MESSAGES, buildPlan } from '@lintwiki/core';
+import { openWorkspace } from '../src/workspace';
 import { startServer } from '../src/index';
 
 const directories: string[] = [];
@@ -60,6 +61,26 @@ describe('恢复接口的错误体', () => {
     expect(body.message).toBe(ERROR_MESSAGES.RECOVERY_UNSAFE);
     expect(typeof body.hint).toBe('string');
     expect((body.hint as string).length).toBeGreaterThan(0);
+  });
+  it('写入前中断的恢复把计划释放回 planned', async () => {
+    const root = await workspace();
+    const ws = await openWorkspace(root);
+    try {
+      const plan = await buildPlan({ config: ws.config, store: ws.store, baseDir: root });
+      expect(await ws.store.claimPlan(plan.id)).toBe(true);
+      await createJournal(root, {
+        runId: 'r-before', planId: plan.id, startedAt: '1',
+        files: [{ path: 'topics/note.md', beforeHash: null, afterHash: 'H_NEW' }],
+      });
+      await markFailed(root, 'r-before', 'rename 前中断');
+      const instance = await startServer({ port: 0, token: TOKEN, workspace: root });
+      open.push(instance.close);
+      const response = await fetch(`${instance.url}/api/recovery/r-before/recover`, {
+        method: 'POST', headers: { authorization: `Bearer ${TOKEN}` },
+      });
+      expect(response.status).toBe(200);
+      expect((await ws.store.getPlan(plan.id))?.status).toBe('planned');
+    } finally { await ws.close(); }
   });
 });
 
