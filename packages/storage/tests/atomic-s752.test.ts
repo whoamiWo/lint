@@ -21,6 +21,19 @@ describe('存储原子性（S7.52）', () => {
     const db = new DatabaseSync(file); db.close(); store.close();
     expect(true).toBe(true);
   });
+  it('页面删除中途失败不得留下半删除索引', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'lw52-')); const file = join(root, 'x.db');
+    const store = new SqliteStore({ filename: file });
+    await store.upsertPage({ pageKey: 'p', path: 'p.md', contentHash: 'h', updatedAt: '1' });
+    await store.upsertClaims('p', 'b', [claim('old')], { replace: true });
+    await store.upsertBlock({ pageKey: 'p', blockKey: 'entries', contentHash: 'b' });
+    const db = new DatabaseSync(file);
+    db.exec("CREATE TRIGGER bad_page_delete BEFORE DELETE ON claims BEGIN SELECT RAISE(ABORT,'bad'); END;");
+    await expect(store.deletePage('p')).rejects.toThrow();
+    expect(await store.getPage('p')).toBeDefined();
+    expect(await store.listBlocks('p')).toHaveLength(1);
+    db.close(); store.close();
+  });
   it('未知 runId 不能完成', async () => {
     const store = new SqliteStore({ filename: ':memory:' });
     await expect(store.finishRun('missing', 'success', {})).rejects.toMatchObject({ code: 'DB_ERROR' }); store.close();

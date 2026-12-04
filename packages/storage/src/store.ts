@@ -273,11 +273,18 @@ export class SqliteStore implements StorePort {
 
   async deletePage(pageKey: string): Promise<void> {
     // 无 FK 级联（claims/issues 有历史价值，单独处理）：派生记录一并清掉。
-    this.#db.runSync('DELETE FROM blocks WHERE page_key = ?', [pageKey]);
-    this.#db.runSync('DELETE FROM block_provenance WHERE page_key = ?', [pageKey]);
-    this.#db.runSync('DELETE FROM claims WHERE page_key = ?', [pageKey]);
-    this.#db.runSync('DELETE FROM page_fts WHERE page_key = ?', [pageKey]);
-    this.#db.runSync('DELETE FROM pages WHERE page_key = ?', [pageKey]);
+    this.#db.execSync('BEGIN IMMEDIATE');
+    try {
+      this.#db.runSync('DELETE FROM blocks WHERE page_key = ?', [pageKey]);
+      this.#db.runSync('DELETE FROM block_provenance WHERE page_key = ?', [pageKey]);
+      this.#db.runSync('DELETE FROM claims WHERE page_key = ?', [pageKey]);
+      this.#db.runSync('DELETE FROM page_fts WHERE page_key = ?', [pageKey]);
+      this.#db.runSync('DELETE FROM pages WHERE page_key = ?', [pageKey]);
+      this.#db.execSync('COMMIT');
+    } catch (error) {
+      this.#db.execSync('ROLLBACK');
+      throw error;
+    }
   }
 
   async listPages(): Promise<PageSnapshot[]> {
