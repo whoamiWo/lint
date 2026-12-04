@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { runAsync } from '../src/index';
+import { appendAdjudicationToFile } from '@lintwiki/core/adjudication/append';
 
 const directories: string[] = [];
 
@@ -76,6 +77,22 @@ describe('CLI apply / issues', () => {
 
     expect(code).toBe(2);
     expect(output.stderr()).toContain('文件在预览之后又被修改过');
+    expect(await readdir(join(root, 'wiki'))).toEqual([]);
+  });
+
+  it('预览后新增裁决会让计划失效且零写入', async () => {
+    const root = await workspace();
+    await runAsync(['preview'], capture().io, root);
+    await appendAdjudicationToFile(join(root, '.lintwiki', 'adjudications.jsonl'), {
+      id: 'e1', targetType: 'claim', targetKey: 'k', decision: 'accept', actor: 'tester', note: '',
+      evidenceSnapshotHash: 'note.md:1:1', createdAt: '2026-01-01T00:00:00.000Z',
+      payload: { text: '用户已接受的新结论', sourcePath: 'note.md', startLine: 1, endLine: 1, provider: 'local' },
+    });
+
+    const output = capture();
+    const code = await runAsync(['apply'], output.io, root);
+    expect(code).toBe(2);
+    expect(output.stderr()).toContain('预览之后');
     expect(await readdir(join(root, 'wiki'))).toEqual([]);
   });
 

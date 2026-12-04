@@ -12,6 +12,7 @@ import { renderEntries, renderPageSkeleton, renderSummary } from '../page/render
 import type { StorePort } from '../ports/store.js';
 import { extractEntries } from '../synth/local-deterministic.js';
 import { readClaimDecisions, renderAcceptedClaim } from '../adjudication/claims.js';
+import { parseAdjudications } from '../adjudication/jsonl.js';
 import { estimateCost } from './cost.js';
 import { diffLines } from './diff.js';
 import { classifyBlock, type BlockVerdict } from './three-way.js';
@@ -71,14 +72,33 @@ export function computeInputsHash(input: {
   config: LintWikiConfig;
   baseDir: string;
   sourceHashes: Record<string, string>;
+  adjudicationsHash?: string;
 }): string {
   return sha256(
     JSON.stringify({
       compiler: COMPILER_VERSION,
       config: configFingerprint(input.config, input.baseDir),
       sources: Object.entries(input.sourceHashes).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)),
+      adjudications: input.adjudicationsHash ?? null,
     }),
   );
+}
+
+/** 所有裁决都可能影响渲染或问题抑制，计划快照必须覆盖完整有效历史。 */
+export async function adjudicationsHash(baseDir: string): Promise<string> {
+  const path = join(baseDir, '.lintwiki', 'adjudications.jsonl');
+  let content = '';
+  try {
+    content = await readFile(path, 'utf8');
+  } catch (error) {
+    if (typeof error !== 'object' || error === null || !('code' in error) || error.code !== 'ENOENT') {
+      throw new LintWikiError('IO_ERROR', {
+        detailMessage: '无法读取裁决历史，请检查 .lintwiki/adjudications.jsonl 的类型与权限。',
+        cause: error,
+      });
+    }
+  }
+  return sha256(JSON.stringify(parseAdjudications(content)));
 }
 
 function blockVerdict(input: { baselineHash?: string; currentHash?: string; nextHash: string }): BlockVerdict {
@@ -477,7 +497,7 @@ export async function buildPlan(options: BuildPlanOptions): Promise<CompilePlan>
   const sourceHashes: Record<string, string> = {};
   for (const file of scanned) sourceHashes[file.path] = file.contentHash;
 
-  const inputsHash = computeInputsHash({ config, baseDir, sourceHashes });
+  const inputsHash = computeInputsHash({ config, baseDir, sourceHashes, adjudicationsHash: await adjudicationsHash(baseDir) });
 
   // 影响范围：直接受影响的页面 + 一层入链页面（只计入检查范围，不改内容）。
   const wikiFiles = await listWikiFiles(wikiDir);

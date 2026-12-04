@@ -8,7 +8,7 @@ import type { ClaimRecord } from '../ports/store.js';
 import { parseBlocks } from '../markdown/block.js';
 import { scanMarkdown, sha256 } from '../markdown/scan.js';
 import { CompilePlanSchema, type CompilePlan, type PlanPage } from '../plan/types.js';
-import { computeInputsHash } from '../plan/build-plan.js';
+import { computeInputsHash, adjudicationsHash } from '../plan/build-plan.js';
 import type { StorePort } from '../ports/store.js';
 import { createJournal, markCompleted, markFailed, markFileWritten } from '../recovery/journal.js';
 import { repairIndex } from '../recovery/repair-index.js';
@@ -148,7 +148,9 @@ async function runApplyPlan(input: RunApplyPlanInput): Promise<ApplyPlanResult> 
   const scanned = await scanMarkdown(sourcesDir, { ignore: config.ignore });
   const currentHashes: Record<string, string> = {};
   for (const file of scanned) currentHashes[file.path] = file.contentHash;
-  const currentInputsHash = computeInputsHash({ config, baseDir, sourceHashes: currentHashes });
+  const currentInputsHash = computeInputsHash({
+    config, baseDir, sourceHashes: currentHashes, adjudicationsHash: await adjudicationsHash(baseDir),
+  });
 
   if (currentInputsHash !== plan.inputsHash) {
     await store.updatePlanStatus(planId, 'stale');
@@ -237,7 +239,9 @@ async function runApplyPlan(input: RunApplyPlanInput): Promise<ApplyPlanResult> 
           provider: config.providers.default,
           model: config.providers.model ?? null,
           promptVersion: 's1-local-deterministic',
-          inputHash: computeInputsHash({ config, baseDir, sourceHashes: currentHashes }),
+          inputHash: computeInputsHash({
+            config, baseDir, sourceHashes: currentHashes, adjudicationsHash: await adjudicationsHash(baseDir),
+          }),
           inputTokens: Math.ceil((page.nextPageText.length) / 2),
           outputTokens: content.length,
           estimatedCostUsd: 0,
