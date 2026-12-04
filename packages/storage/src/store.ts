@@ -350,12 +350,22 @@ export class SqliteStore implements StorePort {
 
   async listProvenance(pageKey: string): Promise<BlockProvenanceRecord[]> {
     const rows = this.#db.allSync<Row>('SELECT * FROM block_provenance WHERE page_key = ? ORDER BY block_key', [pageKey]);
-    return rows.map((row) => ({
+    return rows.map((row) => {
+      const inputTokens = Number(row.input_tokens);
+      const outputTokens = Number(row.output_tokens);
+      const estimatedCostUsd = Number(row.estimated_cost_usd);
+      if (!Number.isSafeInteger(inputTokens) || inputTokens < 0 ||
+          !Number.isSafeInteger(outputTokens) || outputTokens < 0 ||
+          !Number.isFinite(estimatedCostUsd) || estimatedCostUsd < 0) {
+        throw new LintWikiError('DB_ERROR', { details: { reason: '来源追踪 token 或成本非法。', pageKey: String(row.page_key) } });
+      }
+      return {
       pageKey: String(row.page_key), blockKey: String(row.block_key), provider: String(row.provider),
       model: row.model === null ? null : String(row.model), promptVersion: String(row.prompt_version),
-      inputHash: String(row.input_hash), inputTokens: Number(row.input_tokens), outputTokens: Number(row.output_tokens),
-      estimatedCostUsd: Number(row.estimated_cost_usd), generatedAt: String(row.generated_at),
-    }));
+      inputHash: String(row.input_hash), inputTokens, outputTokens,
+      estimatedCostUsd, generatedAt: String(row.generated_at),
+      };
+    });
   }
 
   async upsertClaims(

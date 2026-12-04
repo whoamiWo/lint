@@ -49,6 +49,17 @@ describe('持久化路径记录（S7.76/S7.118）', () => {
     } finally { await rm(root, { recursive: true, force: true }); }
   });
 
+  it('损坏索引不能返回非法 provenance token', async () => {
+    const store = new SqliteStore({ filename: ':memory:' });
+    await store.upsertPage({ pageKey: 'p', path: 'p.md', contentHash: 'h', updatedAt: 'now' });
+    await store.upsertBlock({ pageKey: 'p', blockKey: 'summary', contentHash: 'h' });
+    await store.upsertProvenance({ pageKey: 'p', blockKey: 'summary', provider: 'x', model: null,
+      promptVersion: '1', inputHash: 'h', inputTokens: -1, outputTokens: 0,
+      estimatedCostUsd: 0, generatedAt: 'now' });
+    await expect(store.listProvenance('p')).rejects.toMatchObject({ code: 'DB_ERROR' });
+    await store.close();
+  });
+
   it('搜索结果同样拒绝损坏索引中的越界路径', async () => {
     const store = new SqliteStore({ filename: ':memory:' });
     await store.upsertPage({ pageKey: 'p', path: '../outside.md', contentHash: 'h', updatedAt: 'now' });
