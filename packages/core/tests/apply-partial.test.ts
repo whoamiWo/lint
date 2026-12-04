@@ -94,7 +94,7 @@ describe('apply partial success', () => {
     const result = await applyPlan({ config: ws.config, store, planId: plan.id, baseDir: ws.root });
     expect(result.requiresDoctor).toBe(true);
     expect(result.partialFailure?.stage).toBe('finalize');
-    expect((await base.getPlan(plan.id))?.status).toBe('planned');
+    expect((await base.getPlan(plan.id))?.status).toBe('applying');
     if (!result.runId) throw new Error('missing recovery run');
     expect(await readJournal(ws.root, result.runId)).toMatchObject({ kind: 'ok', journal: { status: 'failed_recoverable' } });
     await base.close();

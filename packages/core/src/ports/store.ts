@@ -26,7 +26,7 @@ export interface PersistedPlan {
   id: string;
   createdAt: string;
   inputsHash: string;
-  status: 'planned' | 'applied' | 'stale';
+  status: 'planned' | 'applying' | 'applied' | 'stale';
   json: string;
 }
 
@@ -171,6 +171,8 @@ export interface StorePort {
   getPlan(id: string): Promise<PersistedPlan | undefined>;
   listPlans(limit?: number): Promise<PersistedPlan[]>;
   updatePlanStatus(id: string, status: PersistedPlan['status']): Promise<void>;
+  /** 原子抢占计划；只有 planned 能进入写入流程。 */
+  claimPlan(id: string): Promise<boolean>;
 
   /** 同指纹只更新 last_seen；muted 不被复活；resolved 会被重新打开。 */
   syncIssues(pageKey: string, issues: readonly NewLintIssue[], seenAt: string): Promise<{ created: number; reopened: number }>;

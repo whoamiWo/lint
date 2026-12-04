@@ -132,9 +132,13 @@ async function runApplyPlan(input: RunApplyPlanInput): Promise<ApplyPlanResult> 
 
   const persisted = await store.getPlan(planId);
   if (!persisted) throw new LintWikiError('NOT_FOUND', { details: { planId } });
-  if (persisted.status === 'applied') throw new LintWikiError('PLAN_ALREADY_APPLIED', { details: { planId } });
+  if (persisted.status === 'applied' || persisted.status === 'applying') throw new LintWikiError('PLAN_ALREADY_APPLIED', { details: { planId } });
   if (persisted.status === 'stale') {
     throw new LintWikiError('PLAN_STALE', { details: { planId, reason: '这个计划已经失效。' } });
+  }
+
+  if (!(await store.claimPlan(planId))) {
+    throw new LintWikiError('PLAN_ALREADY_APPLIED', { details: { planId, reason: '计划已被另一个应用请求占用。' } });
   }
 
   let plan: CompilePlan;

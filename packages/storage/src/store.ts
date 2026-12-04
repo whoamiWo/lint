@@ -92,7 +92,7 @@ function asRun(row: Row): RunSnapshot {
 }
 
 function asPlan(row: Row): PersistedPlan {
-  if (row.status !== 'applied' && row.status !== 'stale' && row.status !== 'planned') {
+  if (row.status !== 'applied' && row.status !== 'stale' && row.status !== 'planned' && row.status !== 'applying') {
     throw new LintWikiError('DB_ERROR', { details: { reason: '计划状态非法。', status: String(row.status) } });
   }
   const status = row.status;
@@ -533,6 +533,11 @@ export class SqliteStore implements StorePort {
 
   async updatePlanStatus(id: string, status: PersistedPlan['status']): Promise<void> {
     this.#db.runSync('UPDATE plans SET status = ? WHERE id = ?', [status, id]);
+  }
+
+  async claimPlan(id: string): Promise<boolean> {
+    const result = this.#db.runSync("UPDATE plans SET status = 'applying' WHERE id = ? AND status = 'planned'", [id]);
+    return Number(result.changes) === 1;
   }
 
   async syncIssues(

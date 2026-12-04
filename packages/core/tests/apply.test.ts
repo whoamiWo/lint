@@ -66,6 +66,20 @@ describe('apply 安全写入', () => {
     await ws.store.close();
   });
 
+  it('并发 apply 只有一个请求能原子抢占计划', async () => {
+    const ws = await setup();
+    const plan = await buildPlan({ config: ws.config, store: ws.store, baseDir: ws.root });
+    const results = await Promise.allSettled([
+      applyPlan({ config: ws.config, store: ws.store, planId: plan.id, baseDir: ws.root }),
+      applyPlan({ config: ws.config, store: ws.store, planId: plan.id, baseDir: ws.root }),
+    ]);
+    expect(results.filter((result) => result.status === 'fulfilled')).toHaveLength(1);
+    const rejected = results.find((result) => result.status === 'rejected');
+    expect(rejected).toMatchObject({ reason: { code: 'PLAN_ALREADY_APPLIED' } });
+    expect((await ws.store.getPlan(plan.id))?.status).toBe('applied');
+    await ws.store.close();
+  });
+
   it('plan 之后来源被修改时拒绝并零写入', async () => {
     const ws = await setup();
     const plan = await buildPlan({ config: ws.config, store: ws.store, baseDir: ws.root });

@@ -443,6 +443,9 @@ async function recoverRun(workspace: Workspace, runId: string): Promise<ApiResul
   }
   const repaired = await repairIndex({ config: workspace.config, store: workspace.store, baseDir: workspace.root });
   const lint = await runLintSuite({ config: workspace.config, store: workspace.store, baseDir: workspace.root });
+  if (report.planId && ['planned', 'applying'].includes((await workspace.store.getPlan(report.planId))?.status ?? '')) {
+    await workspace.store.updatePlanStatus(report.planId, 'applied');
+  }
   await markRecovered(workspace.root, runId);
   return ok({ ok: true, runId, repaired, lint, removedTempFiles });
 }
