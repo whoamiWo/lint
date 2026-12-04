@@ -79,6 +79,23 @@ describe('存储原子性（S7.52）', () => {
     expect((await store.listIssues())[0]).toMatchObject({ fingerprint: 'old', line: 1, message: 'old', lastSeenAt: '1' });
     db.close(); store.close();
   });
+  it('单页问题同步与收口失败保留原状态', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'lw114-')); const file = join(root, 'x.db');
+    const store = new SqliteStore({ filename: file });
+    await store.syncIssues('p', [{
+      ruleId: 'EMPTY_PAGE', severity: 'warning', fingerprint: 'old', pageKey: 'p', blockKey: null,
+      sourcePath: null, line: 1, message: 'old', hint: 'old', evidence: 'old',
+    }], '1');
+    const db = new DatabaseSync(file);
+    db.exec("CREATE TRIGGER bad_issue_close BEFORE UPDATE OF status ON lint_issues WHEN OLD.fingerprint='old' AND NEW.status='resolved' BEGIN SELECT RAISE(ABORT,'bad close'); END;");
+    await expect(store.reconcilePageIssues?.('p', [{
+      ruleId: 'LINK_BROKEN', severity: 'error', fingerprint: 'new', pageKey: 'p', blockKey: null,
+      sourcePath: null, line: 2, message: 'new', hint: 'new', evidence: 'new',
+    }], '2')).rejects.toThrow();
+    expect((await store.listIssues()).map((issue) => ({ fingerprint: issue.fingerprint, status: issue.status, lastSeenAt: issue.lastSeenAt })))
+      .toEqual([{ fingerprint: 'old', status: 'open', lastSeenAt: '1' }]);
+    db.close(); store.close();
+  });
   it('未知 runId 不能完成', async () => {
     const store = new SqliteStore({ filename: ':memory:' });
     await expect(store.finishRun('missing', 'success', {})).rejects.toMatchObject({ code: 'DB_ERROR' }); store.close();

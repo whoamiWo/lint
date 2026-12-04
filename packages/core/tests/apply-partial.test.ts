@@ -37,6 +37,7 @@ function failingStore(base: SqliteStore, mode: 'index' | 'lint'): StorePort {
       if (mode === 'index' && property === 'upsertPage') {
         return async () => { throw new Error('模拟索引失败'); };
       }
+      if (mode === 'lint' && property === 'reconcilePageIssues') return undefined;
       if (mode === 'lint' && property === 'syncIssues') {
         return async () => { throw new Error('模拟 Lint 失败'); };
       }

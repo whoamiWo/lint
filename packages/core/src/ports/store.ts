@@ -174,6 +174,8 @@ export interface StorePort {
   /** 原子抢占计划；只有 planned 能进入写入流程。 */
   claimPlan(id: string): Promise<boolean>;
 
+  /** 单页扫描的同步与消失问题收口必须同一事务。 */
+  reconcilePageIssues?(pageKey: string, issues: readonly NewLintIssue[], seenAt: string): Promise<{ created: number; reopened: number; resolved: number }>;
   /** 同指纹只更新 last_seen；muted 不被复活；resolved 会被重新打开。 */
   syncIssues(pageKey: string, issues: readonly NewLintIssue[], seenAt: string): Promise<{ created: number; reopened: number }>;
   /** 本次未出现的 open issue 标记为 resolved；muted 保持静默。 */

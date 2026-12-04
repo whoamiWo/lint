@@ -134,11 +134,15 @@ export async function runLintSuite(options: RunLintSuiteOptions): Promise<LintSu
       ...lowEvidenceDrafts(allClaims, pageKey, acceptedClaimKeys),
     ].filter((draft) => !isIssueSuppressed(draft, adjudications));
 
-    const result = await options.store.syncIssues(
-      pageKey,
-      drafts.map((draft): NewLintIssue => ({ ...draft })),
-      seenAt,
-    );
+    const issueDrafts = drafts.map((draft): NewLintIssue => ({ ...draft }));
+    if (options.store.reconcilePageIssues) {
+      const result = await options.store.reconcilePageIssues(pageKey, issueDrafts, seenAt);
+      created += result.created;
+      reopened += result.reopened;
+      resolved += result.resolved;
+      continue;
+    }
+    const result = await options.store.syncIssues(pageKey, issueDrafts, seenAt);
     created += result.created;
     reopened += result.reopened;
     resolved += await options.store.resolveMissingIssues(
