@@ -234,6 +234,14 @@ export class SqliteStore implements StorePort {
     return this.#db.transaction(work);
   }
 
+  async #atomic(work: () => Promise<void>): Promise<void> {
+    if (this.#db.inTransaction) {
+      await work();
+      return;
+    }
+    await this.transaction(work);
+  }
+
   async getSchemaVersion(): Promise<number> {
     const row = this.#db.getSync<Row>("SELECT value FROM meta WHERE key = 'schema_version'");
     return Number(row?.value ?? 0);
@@ -312,19 +320,14 @@ export class SqliteStore implements StorePort {
   async reconcileBlocks(pageKey: string, blockKeys: readonly string[]): Promise<void> {
     const existing = await this.listBlocks(pageKey);
     const kept = new Set(blockKeys);
-    this.#db.execSync('BEGIN IMMEDIATE');
-    try {
+    await this.#atomic(async () => {
       for (const block of existing) {
         if (kept.has(block.blockKey)) continue;
         this.#db.runSync('DELETE FROM blocks WHERE page_key = ? AND block_key = ?', [pageKey, block.blockKey]);
         this.#db.runSync('DELETE FROM block_provenance WHERE page_key = ? AND block_key = ?', [pageKey, block.blockKey]);
         this.#db.runSync('DELETE FROM claims WHERE page_key = ? AND block_key = ?', [pageKey, block.blockKey]);
       }
-      this.#db.execSync('COMMIT');
-    } catch (error) {
-      this.#db.execSync('ROLLBACK');
-      throw error;
-    }
+    });
   }
 
   async upsertProvenance(record: BlockProvenanceRecord): Promise<void> {
@@ -356,8 +359,7 @@ export class SqliteStore implements StorePort {
     claims: readonly ClaimRecord[],
     options: { replace?: boolean } = {},
   ): Promise<void> {
-    this.#db.execSync('BEGIN IMMEDIATE');
-    try {
+    await this.#atomic(async () => {
       if (options.replace) {
         // 删除与插入同一事务：中途失败不能把旧结论永久删掉。
         const keep = claims.map((claim) => claim.claimKey);
@@ -382,11 +384,7 @@ export class SqliteStore implements StorePort {
           claim.subject, claim.predicate, claim.object],
         );
       }
-      this.#db.execSync('COMMIT');
-    } catch (error) {
-      this.#db.execSync('ROLLBACK');
-      throw error;
-    }
+    });
   }
 
   async replaceClaimsForSource(

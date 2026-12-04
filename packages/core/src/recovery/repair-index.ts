@@ -83,6 +83,7 @@ export async function repairIndex(options: {
     if (!isRealPathWithin(wikiDir, pagePath)) throw new LintWikiError('CONFIG_INVALID', { details: { path: file.path } });
     const raw = await readFile(pagePath, 'utf8');
     collected.push({ pageKey, path: file.path, raw });
+    const updatePage = async (): Promise<void> => {
     await options.store.upsertPage({
       pageKey,
       path: file.path,
@@ -153,6 +154,9 @@ export async function repairIndex(options: {
       }
       blocks += 1;
     }
+    };
+    if (options.store.transaction) await options.store.transaction(updatePage);
+    else await updatePage();
   }
 
   // 全文索引同理：可重建，但必须重建，否则恢复后搜索是空的。
