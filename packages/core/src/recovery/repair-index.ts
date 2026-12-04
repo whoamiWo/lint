@@ -54,6 +54,11 @@ export async function repairIndex(options: {
     seenSources.add(file.path);
     sources += 1;
   }
+  for (const claim of await options.store.listAllClaims()) {
+    if (claim.blockKey === 'claims' && !seenSources.has(claim.sourcePath)) {
+      await options.store.replaceClaimsForSource?.(claim.pageKey, 'claims', claim.sourcePath, []);
+    }
+  }
 
   let deletedSources = 0;
   for (const existing of existingSources) {
