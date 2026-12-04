@@ -21,7 +21,7 @@ import {
   appendAdjudication,
   evidenceSnapshotHash,
   foldAdjudications,
-  parseAdjudications,
+  parseAdjudicationsDetailed,
 } from '@lintwiki/core/adjudication/jsonl';
 import { applyConflictDecision, foldClaimDecisions, isClaimRejected } from '@lintwiki/core/adjudication/claims';
 import { claimKeyCandidates } from '@lintwiki/core/claims/normalize';
@@ -84,8 +84,16 @@ export function adjudicationPath(workspace: Workspace): string {
 
 async function readAdjudications(workspace: Workspace) {
   try {
-    return parseAdjudications(await readFile(adjudicationPath(workspace), 'utf8'));
+    const parsed = parseAdjudicationsDetailed(await readFile(adjudicationPath(workspace), 'utf8'));
+    if (parsed.invalidLines.length > 0) {
+      throw new LintWikiError('DB_ERROR', {
+        detailMessage: '裁决历史包含损坏行，请修复 .lintwiki/adjudications.jsonl 后再继续。',
+        details: { lines: parsed.invalidLines },
+      });
+    }
+    return parsed.events;
   } catch (error) {
+    if (error instanceof LintWikiError) throw error;
     // 只有不存在才等价于没有历史。权限/目录/IO 错误若吞成 []，
     // 已驳回结论会重新出现，随后一次新裁决还会让人误以为历史仍完整。
     if (isErrno(error, 'ENOENT')) return [];

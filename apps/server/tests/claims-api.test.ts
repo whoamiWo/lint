@@ -30,6 +30,14 @@ async function workspace() {
 }
 
 describe('claims API', () => {
+  it('损坏裁决行显式报错，不静默忽略人工决定', async () => {
+    const ws = await workspace();
+    await writeFile(join(ws.root, '.lintwiki', 'adjudications.jsonl'), '{broken\n');
+    await expect(handleApi(ws, { method: 'GET', path: '/api/claims', body: undefined })).rejects.toMatchObject({
+      code: 'DB_ERROR', details: { lines: [1] },
+    });
+  });
+
   it('GET /api/claims 返回候选列表', async () => {
     const ws = await workspace();
     const result = await handleApi(ws, { method: 'GET', path: '/api/claims', body: undefined });

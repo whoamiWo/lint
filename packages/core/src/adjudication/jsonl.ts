@@ -13,10 +13,16 @@ export function appendAdjudication(existing: string, event: AdjudicationEvent): 
 }
 
 export function parseAdjudications(content: string): AdjudicationEvent[] {
+  return parseAdjudicationsDetailed(content).events;
+}
+
+export function parseAdjudicationsDetailed(content: string): { events: AdjudicationEvent[]; invalidLines: number[] } {
   const events: AdjudicationEvent[] = [];
-  for (const line of content.split('\n')) {
+  const invalidLines: number[] = [];
+  content.split('\n').forEach((line, index) => {
     const trimmed = line.trim();
-    if (trimmed.length === 0) continue;
+    if (trimmed.length === 0) return;
+    let valid = false;
     try {
       const parsed = JSON.parse(trimmed) as Partial<AdjudicationEvent>;
       const targetType = parsed.targetType;
@@ -28,13 +34,20 @@ export function parseAdjudications(content: string): AdjudicationEvent[] {
         || typeof parsed.evidenceSnapshotHash !== 'string' || typeof parsed.createdAt !== 'string'
         || (parsed.legacyTargetKeys !== undefined && (!Array.isArray(parsed.legacyTargetKeys) ||
           parsed.legacyTargetKeys.some((key) => typeof key !== 'string' || key.trim().length === 0)))
-        || !validClaimPayload(parsed.payload)) continue;
+        || !validClaimPayload(parsed.payload)) {
+        invalidLines.push(index + 1);
+        return;
+      }
+      valid = true;
       events.push(parsed as AdjudicationEvent);
     } catch {
-      // 单行损坏不应导致整份裁决历史不可用。
+      // 单行损坏不应导致整份裁决历史不可用，但读取 API 可选择显示诊断。
+      invalidLines.push(index + 1);
+      return;
     }
-  }
-  return events;
+    if (!valid) invalidLines.push(index + 1);
+  });
+  return { events, invalidLines };
 }
 
 function validClaimPayload(payload: AdjudicationEvent['payload']): boolean {
