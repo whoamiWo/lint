@@ -24,6 +24,15 @@ import { spaceCjk } from '@lintwiki/core/search/tokenize';
 
 interface Row extends Record<string, unknown> {}
 
+function assertHistoryLimit(limit: number, operation: 'listRuns' | 'listPlans'): void {
+  if (!Number.isSafeInteger(limit) || limit < 1) {
+    throw new LintWikiError('CONFIG_INVALID', {
+      detailMessage: '历史查询条数上限必须是正整数。',
+      details: { operation, limit: String(limit) },
+    });
+  }
+}
+
 function persistedRelativePath(value: unknown, kind: '来源' | '页面' | '结论'): string {
   const path = String(value);
   if (path.length === 0 || isAbsolute(path) || /^[A-Za-z]:[\\/]/.test(path) || path.split(/[\\/]/).includes('..')) {
@@ -523,6 +532,7 @@ export class SqliteStore implements StorePort {
   }
 
   async listRuns(limit = 50): Promise<RunSnapshot[]> {
+    assertHistoryLimit(limit, 'listRuns');
     return this.#db
       .allSync<Row>('SELECT * FROM runs ORDER BY started_at DESC LIMIT ?', [limit])
       .map(asRun);
@@ -543,6 +553,7 @@ export class SqliteStore implements StorePort {
   }
 
   async listPlans(limit = 20): Promise<PersistedPlan[]> {
+    assertHistoryLimit(limit, 'listPlans');
     return this.#db
       .allSync<Row>('SELECT * FROM plans ORDER BY created_at DESC LIMIT ?', [limit])
       .map(asPlan);
