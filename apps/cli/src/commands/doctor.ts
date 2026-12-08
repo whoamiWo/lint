@@ -79,15 +79,27 @@ export async function runDoctorCommand(options: DoctorOptions): Promise<number> 
       // 标记完成只改 journal，不该被「可自动恢复」门禁挡住：
       // not_applied / failed_unsafe 恰恰是用户最需要人工收口的场景。
       if (report.status === 'completed') {
+        if (options.json) {
+          options.out(`${JSON.stringify({ status: 'completed', runId: report.runId, markdownModified: false }, null, 2)}\n`);
+          return 0;
+        }
         options.out('该记录已经是完成状态。\n');
         return 0;
       }
       await markCompleted(options.cwd, report.runId);
+      if (options.json) {
+        options.out(`${JSON.stringify({ status: 'completed', runId: report.runId, markdownModified: false }, null, 2)}\n`);
+        return 0;
+      }
       options.out(`已标记完成：${report.runId}（未修改任何文件）\n`);
       return 0;
     }
 
     if (report.status === 'completed') {
+      if (options.json) {
+        options.out(`${JSON.stringify({ status: 'completed', runId: report.runId, markdownModified: false }, null, 2)}\n`);
+        return 0;
+      }
       options.out('该记录已经是完成状态，无需恢复。\n');
       return 0;
     }
@@ -110,6 +122,15 @@ export async function runDoctorCommand(options: DoctorOptions): Promise<number> 
     }
     await markRecovered(options.cwd, report.runId);
 
+    if (options.json) {
+      options.out(`${JSON.stringify({
+        status: 'recovered', runId: report.runId, markdownModified: false,
+        sources: repaired.sources, deletedSources: repaired.deletedSources,
+        pages: repaired.pages, blocks: repaired.blocks, removedTempFiles,
+        checkedPages: lint.checkedPages, created: lint.created,
+      }, null, 2)}\n`);
+      return 0;
+    }
     options.out(
       `恢复完成：${report.runId}\n` +
         `- 来源索引 ${repaired.sources} 条（清理 ${repaired.deletedSources} 条）\n` +

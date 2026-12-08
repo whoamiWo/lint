@@ -85,6 +85,22 @@ describe('doctor 命令', () => {
     expect((await loadJournal(root, 'run-2'))?.status).toBe('recovered');
   });
 
+  it('recover --json 输出机器可读的恢复结果', async () => {
+    const root = await workspace();
+    await writeFile(join(root, 'wiki', 'a.md'), 'generated content\n');
+    await createJournal(root, {
+      runId: 'run-json', planId: 'p', startedAt: '2026-01-01T00:00:00.000Z',
+      files: [{ path: 'a.md', beforeHash: null, afterHash: sha256('generated content\n') }],
+    });
+    await markFailed(root, 'run-json', '索引失败');
+    const output = capture();
+    expect(await runAsync(['doctor', '--run', 'run-json', '--recover', '--json'], output.io, root)).toBe(0);
+    expect(JSON.parse(output.stdout())).toMatchObject({
+      status: 'recovered', runId: 'run-json', markdownModified: false,
+    });
+    expect((await loadJournal(root, 'run-json'))?.status).toBe('recovered');
+  });
+
   it('文件被人工再次修改时拒绝恢复', async () => {
     const root = await workspace();
     const pagePath = join(root, 'wiki', 'a.md');
