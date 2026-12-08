@@ -155,6 +155,7 @@ export async function applyConflictDecision(options: {
     .update(['conflict', options.pageKey, options.conflictKey, options.decision, role, key].join('\0'))
     .digest('hex');
   let rejected = 0;
+  const claimEvents: AdjudicationEvent[] = [];
 
   // 1) 成员裁决：接受胜方（带 payload，可重建条目）、驳回其余成员。
   if (options.decision === 'resolve') {
@@ -168,7 +169,6 @@ export async function applyConflictDecision(options: {
     if (new Set(options.members.map((member) => member.claimKey)).size !== options.members.length) {
       throw new Error('冲突裁决成员列表包含重复结论。');
     }
-    const claimEvents: AdjudicationEvent[] = [];
     claimEvents.push({
       id: eventId('winner', winner.claimKey),
       targetType: 'claim',
@@ -202,7 +202,6 @@ export async function applyConflictDecision(options: {
       });
       rejected += 1;
     }
-    for (const event of claimEvents) await options.append(event);
   }
 
   // 2) 问题收口：同一页、证据里带这个冲突键的 CLAIM_CONFLICT。
@@ -229,7 +228,9 @@ export async function applyConflictDecision(options: {
     ]),
     createdAt: now,
   };
+  // 先提交问题事件：若它失败，不能已驳回其他成员而让调用方收到整体失败。
   await options.append(event);
+  for (const event of claimEvents) await options.append(event);
 
   if (!issue) return { event, issueUpdated: false, rejected };
   const status = options.decision === 'resolve' ? 'resolved' : options.decision === 'dismiss' ? 'muted' : 'open';
