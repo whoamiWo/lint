@@ -49,6 +49,17 @@ describe('区块 provenance', () => {
     await ws.store.close();
   });
 
+  it('保留降级来源，不把本地降级结果伪装为远端（S7.157）', async () => {
+    const ws = await setup();
+    await ws.store.upsertProvenance({
+      pageKey: 'cache', blockKey: 'claims', provider: 'local-deterministic', model: null,
+      promptVersion: 'v1', inputHash: 'h', inputTokens: 1, outputTokens: 1,
+      estimatedCostUsd: 0, generatedAt: '2026-01-01T00:00:00.000Z', fallbackFrom: 'openai',
+    });
+    expect((await ws.store.listProvenance('cache'))[0]?.fallbackFrom).toBe('openai');
+    await ws.store.close();
+  });
+
   it('重复 apply 不产生重复 provenance', async () => {
     const ws = await setup();
     const first = await buildPlan({ config: ws.config, store: ws.store, baseDir: ws.root });

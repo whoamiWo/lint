@@ -35,6 +35,8 @@ export interface BlockProvenanceRecord {
   blockKey: string;
   provider: string;
   model: string | null;
+  /** 实际 provider 为降级实现时，记录原远端 provider；无降级则为空。 */
+  fallbackFrom?: string;
   promptVersion: string;
   inputHash: string;
   inputTokens: number;

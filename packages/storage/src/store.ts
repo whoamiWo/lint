@@ -340,14 +340,15 @@ export class SqliteStore implements StorePort {
 
   async upsertProvenance(record: BlockProvenanceRecord): Promise<void> {
     this.#db.runSync(
-      `INSERT INTO block_provenance(page_key, block_key, provider, model, prompt_version, input_hash,
+      `INSERT INTO block_provenance(page_key, block_key, provider, model, fallback_from, prompt_version, input_hash,
          input_tokens, output_tokens, estimated_cost_usd, generated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT(page_key, block_key) DO UPDATE SET provider=excluded.provider, model=excluded.model,
-         prompt_version=excluded.prompt_version, input_hash=excluded.input_hash, input_tokens=excluded.input_tokens,
-         output_tokens=excluded.output_tokens, estimated_cost_usd=excluded.estimated_cost_usd, generated_at=excluded.generated_at`,
-      [record.pageKey, record.blockKey, record.provider, record.model, record.promptVersion, record.inputHash,
-        record.inputTokens, record.outputTokens, record.estimatedCostUsd, record.generatedAt],
+         fallback_from=excluded.fallback_from, prompt_version=excluded.prompt_version, input_hash=excluded.input_hash,
+         input_tokens=excluded.input_tokens, output_tokens=excluded.output_tokens,
+         estimated_cost_usd=excluded.estimated_cost_usd, generated_at=excluded.generated_at`,
+      [record.pageKey, record.blockKey, record.provider, record.model, record.fallbackFrom ?? null, record.promptVersion,
+        record.inputHash, record.inputTokens, record.outputTokens, record.estimatedCostUsd, record.generatedAt],
     );
   }
 
@@ -364,7 +365,8 @@ export class SqliteStore implements StorePort {
       }
       return {
       pageKey: String(row.page_key), blockKey: String(row.block_key), provider: String(row.provider),
-      model: row.model === null ? null : String(row.model), promptVersion: String(row.prompt_version),
+      model: row.model === null ? null : String(row.model),
+      fallbackFrom: row.fallback_from === null ? undefined : String(row.fallback_from), promptVersion: String(row.prompt_version),
       inputHash: String(row.input_hash), inputTokens, outputTokens,
       estimatedCostUsd, generatedAt: String(row.generated_at),
       };

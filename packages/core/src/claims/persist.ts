@@ -59,6 +59,7 @@ export async function persistNormalizedClaims(options: {
     blockKey: 'claims',
     provider: options.provenance.provider,
     model: options.provenance.model,
+    fallbackFrom: options.provenance.fallbackFrom,
     promptVersion: options.provenance.promptVersion,
     inputHash: options.provenance.inputHash,
     inputTokens: options.provenance.inputTokens,

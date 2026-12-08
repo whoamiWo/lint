@@ -1,4 +1,4 @@
-export const SCHEMA_VERSION = 6;
+export const SCHEMA_VERSION = 7;
 
 /**
  * 索引只存可重建数据。所有内容真源仍在 Markdown。
@@ -130,6 +130,13 @@ export const MIGRATIONS: readonly { version: number; sql: readonly string[] }[] 
          body,
          raw UNINDEXED
        )`,
+    ],
+  },
+  {
+    version: 7,
+    sql: [
+      // 可空：历史记录无法判断是否由远端降级，不能倒填伪造来源。
+      'ALTER TABLE block_provenance ADD COLUMN fallback_from TEXT',
     ],
   },
 ];
