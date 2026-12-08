@@ -28,7 +28,7 @@ export class InMemoryExtractionCache implements ExtractionCache {
  */
 export function cacheKeyFor(input: ExtractionInput, provider: string, model: string | undefined): string {
   return createHash('sha256')
-    .update([provider, model ?? '', input.promptVersion, input.contentHash, input.sourcePath].join('\u0000'))
+    .update([provider, input.model ?? model ?? '', input.promptVersion, input.contentHash, input.sourcePath].join('\u0000'))
     .update('\u0000').update(input.content)
     .digest('hex');
 }

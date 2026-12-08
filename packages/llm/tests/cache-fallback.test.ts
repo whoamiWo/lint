@@ -51,6 +51,16 @@ describe('抽取缓存', () => {
     expect(calls()).toBe(3);
   });
 
+  it('调用级 model 覆盖包装器模型并使用独立缓存键（S7.155）', async () => {
+    const { extractor, calls } = countingExtractor();
+    const cache = new InMemoryExtractionCache();
+    const cached = withCache(extractor, cache, 'wrapper');
+
+    await cached.extract({ ...input, model: 'model-a' });
+    await cached.extract({ ...input, model: 'model-b' });
+    expect(calls()).toBe(2);
+  });
+
   it('不同 model 使用不同缓存键', async () => {
     const { extractor, calls } = countingExtractor();
     const cache = new InMemoryExtractionCache();
