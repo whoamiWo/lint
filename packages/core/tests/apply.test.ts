@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { parseConfig } from '@lintwiki/core/config/schema';
 import { buildPlan } from '@lintwiki/core/plan/build-plan';
 import { applyPlan } from '@lintwiki/core/apply/apply-plan';
+import { runLintSuite } from '@lintwiki/core/lint/run-suite';
 import { LintWikiError } from '@lintwiki/core/errors/codes';
 import { SqliteStore } from '@lintwiki/storage/store';
 
@@ -153,6 +154,13 @@ describe('apply 安全写入', () => {
     expect(conflict?.pageKey).toBe('topics/cache');
     expect(conflict?.blockKey).toBe('entries');
     expect(conflict?.line).toBeGreaterThan(0);
+    const third = await buildPlan({ config: ws.config, store: ws.store, baseDir: ws.root });
+    expect(third.changedSources).toEqual([{ path: 'cache.md', kind: 'modified' }]);
+    expect(third.changedSources).toEqual([{ path: 'cache.md', kind: 'modified' }]);
+    await runLintSuite({ config: ws.config, store: ws.store, baseDir: ws.root, planPages: third.pages });
+    const after = await ws.store.listIssues();
+    expect(after.find((issue) => issue.ruleId === 'PAGE_NOT_COMPILED')?.status).toBe('open');
+    expect(after.find((issue) => issue.ruleId === 'AUTO_BLOCK_CONFLICT')?.status).toBe('open');
     await ws.store.close();
   });
 

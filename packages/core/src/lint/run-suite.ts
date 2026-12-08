@@ -70,6 +70,9 @@ export async function runLintSuite(options: RunLintSuiteOptions): Promise<LintSu
   // 自行回拼 `${pageKey}.md` 在大小写敏感的文件系统上会读不到文件。
   const pathByPageKey = new Map<string, string>(wikiFiles.map((file) => [pageKeyFromMarkdownPath(file.path), file.path]));
   const scopeKeys = [...knownPageKeys].sort();
+  const pendingPages = new Map((await options.store.listIssues({ status: 'open' }))
+    .filter((issue) => issue.ruleId === 'PAGE_NOT_COMPILED' || issue.ruleId === 'AUTO_BLOCK_CONFLICT')
+    .map((issue) => [issue.pageKey, issue]));
   const adjudications = await readAdjudications(baseDir);
   const foldedClaims = foldClaimDecisions(adjudications);
   const rejectedClaimKeys = foldedClaims.rejectedKeys;
@@ -90,8 +93,27 @@ export async function runLintSuite(options: RunLintSuiteOptions): Promise<LintSu
     }
     const text = await readFile(targetPath, 'utf8');
     const baselineBlockKeys = new Set((await options.store.listBlocks(pageKey)).map((block) => block.blockKey));
-    const pagePlan = options.planPages?.find((page) => page.pageKey === pageKey);
+    const planned = options.planPages?.find((page) => page.pageKey === pageKey);
+    const pagePlan = planned ?? (pendingPages.has(pageKey) ? {
+        pageKey, pagePath, action: 'skipped', pageHashBefore: null, nextPageText: null,
+        claims: [], sourcePaths: [...pendingPages.values()].filter((issue) => issue.pageKey === pageKey && issue.sourcePath)
+          .map((issue) => issue.sourcePath as string),
+        blocks: [...pendingPages.values()].filter((issue) => issue.pageKey === pageKey && issue.ruleId === 'AUTO_BLOCK_CONFLICT')
+          .map((issue) => ({
+            blockKey: issue.blockKey ?? 'entries', action: 'conflict', currentHash: null,
+            baselineHash: issue.evidence.split(':').at(-1) ?? null,
+            nextHash: '', diff: { added: 0, removed: 0, unchanged: 0, identical: false, rows: [] },
+          })),
+      } satisfies PlanPage : undefined);
     const lifecycleDrafts: LintIssueDraft[] = [];
+    if (planned && planned.action !== 'source_removed' && planned.action !== 'conflict' && planned.action !== 'skipped') {
+      const existing = await options.store.listIssues({ pageKey });
+      for (const issue of existing) {
+        if ((issue.ruleId === 'PAGE_NOT_COMPILED' || issue.ruleId === 'AUTO_BLOCK_CONFLICT') && issue.status === 'open') {
+          lifecycleDrafts.push(makeIssue(issue.ruleId, issue));
+        }
+      }
+    }
 
     if (pagePlan?.action === 'source_removed') {
       lifecycleDrafts.push(

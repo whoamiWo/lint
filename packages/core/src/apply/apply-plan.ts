@@ -235,11 +235,24 @@ async function runApplyPlan(input: RunApplyPlanInput): Promise<ApplyPlanResult> 
   try {
     // 先从磁盘补齐派生索引。这样即使 index.sqlite 被删除，
     // 一次 preview + apply 也能恢复 pages、blocks 和 FTS；已有 provenance/claims 会保留。
+    const beforeRepair = new Map(await Promise.all(
+      plan.pages.flatMap((page) => page.sourcePaths).map(async (path) => [path, await store.getSource(path)] as const),
+    ));
     await repairIndex({ config, store, baseDir });
+    // repairIndex 描述磁盘，不等于来源已经写入 Wiki。恢复冲突来源的真实旧哈希，
+    // 否则冲突被跳过一轮后就会被误判为已同步。
+    for (const page of plan.pages) {
+      if (page.action !== 'conflict' && !(page.action === 'skipped' && page.reason === 'conflict')) continue;
+      for (const sourcePath of page.sourcePaths) {
+        const previous = beforeRepair.get(sourcePath);
+        if (previous) await store.upsertSource(previous);
+      }
+    }
     for (const change of plan.changedSources.filter((item) => item.kind === 'deleted')) {
       await store.deleteSource(change.path);
     }
     for (const page of plan.pages) {
+      if (!writtenFiles.includes(page.pagePath)) continue;
       for (const sourcePath of page.sourcePaths) {
         const hash = currentHashes[sourcePath];
         if (!hash) continue;
@@ -254,7 +267,7 @@ async function runApplyPlan(input: RunApplyPlanInput): Promise<ApplyPlanResult> 
           pageKey: page.pageKey,
         });
       }
-      if (!writablePages.includes(page)) continue;
+      if (!writablePages.includes(page)) continue; // S7.147：仅实际写入的页面进入索引更新。
       if (page.nextPageText === null) continue;
       await store.upsertPage({
         pageKey: page.pageKey,
