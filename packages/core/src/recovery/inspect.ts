@@ -84,6 +84,13 @@ export async function inspectRecovery(root: string, options: InspectRecoveryOpti
   if (journal.status === 'completed' || journal.status === 'recovered') {
     return { runId: journal.runId, planId: journal.planId, status: 'completed', files: [], tempFiles: [], blockers: [] };
   }
+  if (journal.status === 'writing' || journal.status === 'indexed') {
+    return {
+      runId: journal.runId, planId: journal.planId, status: 'failed_unsafe',
+      files: [], tempFiles: [],
+      blockers: ['这次运行仍处于进行中状态，不能自动恢复；请等待运行结束。若进程已退出，请先执行 doctor --recover 将其标记为可恢复。'],
+    };
+  }
 
   const hashOf = options.hashOf ?? ((path: string) => defaultHash(wikiDir, path));
   const files: RecoveryFileReport[] = [];

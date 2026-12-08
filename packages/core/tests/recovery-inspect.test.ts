@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach } from 'vitest';
-import { createJournal, markFailed } from '@lintwiki/core/recovery/journal';
+import { createJournal, markFailed, markIndexed } from '@lintwiki/core/recovery/journal';
 import { inspectRecovery } from '@lintwiki/core/recovery/inspect';
 
 const directories: string[] = [];
@@ -31,6 +31,22 @@ async function setupWorkspace(files: Record<string, string>) {
   }
   return root;
 }
+
+describe('进行中恢复的并发保护（S7.150）', () => {
+  for (const status of ['writing', 'indexed'] as const) {
+    it(`${status} 不能被当成未应用而自动恢复`, async () => {
+      const root = await setupWorkspace({});
+      await createJournal(root, {
+        runId: `live-${status}`, planId: 'plan-1', startedAt: new Date().toISOString(),
+        files: [{ path: 'a.md', beforeHash: null, afterHash: 'after' }],
+      });
+      if (status === 'indexed') await markIndexed(root, 'live-indexed');
+      const report = await inspectRecovery(root, { runId: `live-${status}`, hashOf: () => null });
+      expect(report.status).toBe('failed_unsafe');
+      expect(report.blockers.join('\n')).toContain('进行中');
+    });
+  }
+});
 
 describe('恢复检查 inspectRecovery', () => {
   it('文件为 afterHash 时判定可安全恢复（只重建索引）', async () => {

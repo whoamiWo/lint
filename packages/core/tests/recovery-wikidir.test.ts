@@ -2,7 +2,7 @@ import { describe, expect, it, afterEach } from 'vitest';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { createJournal } from '../src/recovery/journal';
+import { createJournal, markFailed } from '../src/recovery/journal';
 import { inspectRecovery } from '../src/recovery/inspect';
 import { findTempFiles } from '../src/recovery/temp-files';
 import { sha256 } from '../src/markdown/scan';
@@ -33,6 +33,7 @@ describe('恢复流程尊重 config.wiki 目录名', () => {
       startedAt: '2026-01-01T00:00:00.000Z',
       files: [{ path: 'a.md', beforeHash: sha256('# A\n'), afterHash: sha256('# A changed\n') }],
     });
+    await markFailed(root, 'r-docs', '模拟进程中断后的可恢复记录');
 
     const report = await inspectRecovery(root, { runId: 'r-docs', wikiDir: docs });
     expect(report.status).toBe('not_applied');
