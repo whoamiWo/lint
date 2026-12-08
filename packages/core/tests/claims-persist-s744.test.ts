@@ -22,6 +22,28 @@ const provenance = {
 };
 const usage = { inputTokens: 0, outputTokens: 0, estimatedCostUsd: 0 };
 
+describe('无效抽取不清空旧结论（S7.159）', () => {
+  it('全部证据伪造时拒绝替换并保留原 claims', async () => {
+    const store = new SqliteStore({ filename: ':memory:' });
+    const sourceContent = '旧结论。\n';
+    const claims = normalizeClaims({
+      claims: [{ subject: '主题', predicate: '说明', object: '旧', text: '旧结论。', evidence: [{ sourcePath: 'a.md', startLine: 1, endLine: 1, quote: '旧结论。' }] }],
+      sourcePath: 'a.md', sourceContent, provenance,
+    });
+    await persistNormalizedClaims({ store, pageKey: 'p', sourcePath: 'a.md', sourceContent, claims, provenance, usage });
+    const invalid = normalizeClaims({
+      claims: [{ subject: '主题', predicate: '说明', object: '假', text: '伪造。', evidence: [{ sourcePath: 'a.md', startLine: 1, endLine: 1, quote: '原文不存在' }] }],
+      sourcePath: 'a.md', sourceContent, provenance,
+    });
+    expect(invalid.claims).toHaveLength(0);
+    await expect(persistNormalizedClaims({
+      store, pageKey: 'p', sourcePath: 'a.md', sourceContent, claims: invalid, provenance, usage,
+    })).rejects.toMatchObject({ code: 'MODEL_UNAVAILABLE' });
+    expect((await store.listClaims('p')).map((claim) => claim.text)).toEqual(['旧结论。']);
+    await store.close();
+  });
+});
+
 describe('claims 与 provenance 事务（S7.158）', () => {
   it('来源追踪失败时回滚新 claims 并保留旧版本', async () => {
     const store = new SqliteStore({ filename: ':memory:' });

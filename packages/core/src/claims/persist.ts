@@ -3,6 +3,7 @@ import { primaryEvidence } from './normalize.js';
 import type { BlockProvenanceRecord, ClaimRecord, StorePort } from '../ports/store.js';
 import type { ExtractionProvenance, UsageInfo } from '../ports/llm.js';
 import { sha256 } from '../markdown/scan.js';
+import { LintWikiError } from '../errors/codes.js';
 
 export async function persistNormalizedClaims(options: {
   store: StorePort;
@@ -29,6 +30,12 @@ async function persistClaimsWithinTransaction(options: {
   usage: UsageInfo;
   generatedAt?: string;
 }): Promise<{ claims: number; provenance: BlockProvenanceRecord }> {
+  if (options.claims.claims.length === 0 && options.claims.dropped.length > 0) {
+    throw new LintWikiError('MODEL_UNAVAILABLE', {
+      detailMessage: '本次抽取没有通过证据校验，已保留原有结论；请重试或检查模型输出。',
+      details: { dropped: options.claims.dropped.map((drop) => drop.reason) },
+    });
+  }
   const generatedAt = options.generatedAt ?? new Date().toISOString();
   const claimRecords: ClaimRecord[] = [];
   for (const claim of options.claims.claims) {
