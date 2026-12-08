@@ -45,6 +45,20 @@ function event(targetKey: string, decision: 'accept' | 'reject' | 'defer'): Adju
   };
 }
 
+describe('别名裁决折叠（S7.149）', () => {
+  it('稳定键驳回后，历史键 accept 不能复活同一结论', () => {
+    const base = { targetType: 'claim' as const, actor: 'local-user', note: '', evidenceSnapshotHash: 'x' };
+    const decisions = foldClaimDecisions([
+      { ...base, id: 'new-reject', targetKey: 'new', decision: 'reject', createdAt: '1', legacyTargetKeys: ['old'] },
+      { ...base, id: 'old-accept', targetKey: 'old', decision: 'accept', createdAt: '2',
+        payload: { text: '胜方', sourcePath: 'a.md', startLine: 1, endLine: 1, provider: 'local-deterministic' } },
+    ]);
+    expect(decisions.accepted).toEqual([]);
+    expect(decisions.rejectedKeys.has('new')).toBe(true);
+    expect(decisions.rejectedKeys.has('old')).toBe(true);
+  });
+});
+
 describe('追加日志自愈（S7.44）', () => {
   it('文件末尾缺换行时先补齐，新事件不与残行粘连', async () => {
     const root = tempRoot();

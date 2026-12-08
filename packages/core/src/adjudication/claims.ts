@@ -27,30 +27,48 @@ export function foldClaimDecisions(events: readonly AdjudicationEvent[]): ClaimD
   const acceptedKeys = new Set<string>();
   const rejectedKeys = new Set<string>();
 
-  for (const [key, entry] of folded) {
-    if (!key.startsWith('claim:')) continue;
-    // 新旧键可能指向同一结论：payload 给出主谓宾时，旧 accept 的别名
-    // 也必须服从后续稳定键上的 reject/accept，否则同一结论同时处于两种终态。
-    const payload = findPayload(events, entry.targetKey);
-    const latest = events.findLast((event) =>
-      event.targetType === 'claim' &&
-      (event.targetKey === entry.targetKey || event.legacyTargetKeys?.includes(entry.targetKey)),
-    );
-    if (latest && latest.id !== entry.eventId) {
-      if (latest.decision === 'reject' || latest.decision === 'mute') {
-        rejectedKeys.add(entry.targetKey);
+  const related = new Map<string, AdjudicationEvent[]>();
+  for (const event of events) {
+    if (event.targetType !== 'claim') continue;
+    for (const key of [event.targetKey, ...(event.legacyTargetKeys ?? [])]) {
+      const list = related.get(key) ?? [];
+      list.push(event);
+      related.set(key, list);
+    }
+  }
+
+  const canonical = new Map<string, string>();
+  const terminal = new Map<string, AdjudicationEvent>();
+  const seen = new Set<string>();
+  for (const event of events) {
+    if (event.targetType !== 'claim') continue;
+    for (const key of [event.targetKey, ...(event.legacyTargetKeys ?? [])]) {
+      seen.add(key);
+      if (!canonical.has(key)) canonical.set(key, event.targetKey);
+      if (event.decision !== 'defer') {
+        const previous = terminal.get(key);
+        const stableRejected = previous?.targetKey !== key &&
+          (previous?.decision === 'reject' || previous?.decision === 'mute');
+        // 旧键自己的后续事件不能覆盖已经通过别名关系驳回它的稳定键终态。
+        if (!stableRejected) terminal.set(key, event);
       }
+    }
+  }
+  for (const key of seen) {
+    const event = terminal.get(key);
+    if (!event) continue;
+    if (event.decision === 'reject' || event.decision === 'mute' ||
+        (event.targetKey !== key && terminal.get(event.targetKey) === event &&
+          (event.decision === 'accept' || event.decision === 'merge') &&
+          (folded.get(`claim:${event.targetKey}`)?.eventId !== event.id ||
+            folded.get(`claim:${key}`)?.eventId === event.id))) {
+      rejectedKeys.add(key);
       continue;
     }
-    if (entry.decision === 'reject' || entry.decision === 'mute') {
-      rejectedKeys.add(entry.targetKey);
-      continue;
-    }
-    if (entry.decision !== 'accept' && entry.decision !== 'merge') continue;
-    const acceptedPayload = findPayload(events, entry.targetKey);
+    const acceptedPayload = findPayload(events, key);
     if (!acceptedPayload) continue;
-    accepted.push({ ...acceptedPayload, claimKey: entry.targetKey, acceptedAt: entry.createdAt });
-    acceptedKeys.add(entry.targetKey);
+    accepted.push({ ...acceptedPayload, claimKey: key, acceptedAt: event.createdAt });
+    acceptedKeys.add(key);
   }
 
   // 同一 claim 只保留一条，避免重复 accept 造成重复条目。
