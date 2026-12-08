@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { DatabaseSync } from 'node:sqlite';
 import type { DatabasePort } from '@lintwiki/core';
 
@@ -7,9 +8,13 @@ import type { DatabasePort } from '@lintwiki/core';
  *
  * 同步方法仅供 storage 内部（迁移）使用；core 只能看到异步的 DatabasePort。
  */
+const transactionContext = new AsyncLocalStorage<symbol>();
+
 export class NodeSqliteDatabase implements DatabasePort {
   readonly #db: DatabaseSync;
   #transactionDepth = 0;
+  #writeQueue: Promise<void> = Promise.resolve();
+  readonly #transactionOwner = Symbol('transaction');
 
   /** 记录实际使用的 journal mode，便于 doctor 与自检诊断。 */
   journalMode: 'wal' | 'delete' = 'delete';
@@ -59,12 +64,30 @@ export class NodeSqliteDatabase implements DatabasePort {
   }
 
   async transaction<T>(work: () => Promise<T>): Promise<T> {
-    const nested = this.#transactionDepth > 0;
+    if (transactionContext.getStore() === this.#transactionOwner) return this.#runTransaction(work, true);
+    // 单 SQLite 连接不能把交错的独立事务当作 SAVEPOINT。回调 await 时
+    // 仍保持深度，使真实嵌套直接执行；其他独立调用则排到队尾。
+    const previous = this.#writeQueue;
+    let release!: () => void;
+    this.#writeQueue = new Promise<void>((resolve) => { release = resolve; });
+    await previous;
+    // 已解析队列也会跨一次 await；异步上下文在此期间仍保留真实嵌套关系。
+    if (transactionContext.getStore() === this.#transactionOwner) return this.#runTransaction(work, true);
+    try {
+      return await this.#runTransaction(work, false, true);
+    } finally {
+      release();
+    }
+  }
+
+  async #runTransaction<T>(work: () => Promise<T>, nested: boolean, root = false): Promise<T> {
     const savepoint = `lintwiki_${this.#transactionDepth}`;
     this.#transactionDepth += 1;
     this.#db.exec(nested ? `SAVEPOINT ${savepoint}` : 'BEGIN');
     try {
-      const value = await work();
+      const value = root
+        ? await transactionContext.run(this.#transactionOwner, work)
+        : await work();
       this.#db.exec(nested ? `RELEASE SAVEPOINT ${savepoint}` : 'COMMIT');
       return value;
     } catch (error) {

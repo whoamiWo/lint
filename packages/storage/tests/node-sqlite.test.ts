@@ -76,6 +76,46 @@ describe('SQLite 封装', () => {
     }
   });
 
+  it('独立事务等待前一个完成，成功结果不被外层回滚', async () => {
+    const db = new NodeSqliteDatabase(':memory:');
+    try {
+      db.execSync('CREATE TABLE t (id TEXT PRIMARY KEY)');
+      let started!: () => void;
+      const firstStarted = new Promise<void>((resolve) => { started = resolve; });
+      let release!: () => void;
+      const mayFinish = new Promise<void>((resolve) => { release = resolve; });
+      const first = db.transaction(async () => {
+        await db.execute('INSERT INTO t (id) VALUES (?)', ['first']);
+        started();
+        await mayFinish;
+        throw new Error('first failed');
+      });
+      await firstStarted;
+      const second = db.transaction(async () => {
+        await db.execute('INSERT INTO t (id) VALUES (?)', ['second']);
+      });
+      release();
+      await expect(first).rejects.toThrow('first failed');
+      await second;
+      expect(await db.query('SELECT id FROM t')).toEqual([{ id: 'second' }]);
+    } finally { await db.close(); }
+  });
+
+  it('空闲队列下直接 await 的嵌套事务仍是 SAVEPOINT', async () => {
+    const db = new NodeSqliteDatabase(':memory:');
+    try {
+      db.execSync('CREATE TABLE t (id TEXT PRIMARY KEY)');
+      await db.transaction(async () => {
+        await db.execute('INSERT INTO t (id) VALUES (?)', ['outer']);
+        await db.transaction(async () => {
+          await db.execute('INSERT INTO t (id) VALUES (?)', ['inner']);
+          throw new Error('inner failed');
+        }).catch(() => undefined);
+      });
+      expect(await db.query('SELECT id FROM t')).toEqual([{ id: 'outer' }]);
+    } finally { await db.close(); }
+  });
+
   it('主键冲突时抛错而不是静默覆盖', async () => {
     const db = new NodeSqliteDatabase(':memory:');
     try {
