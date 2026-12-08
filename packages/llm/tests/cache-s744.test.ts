@@ -44,6 +44,20 @@ describe('缓存与降级组合（S7.44）', () => {
     expect(primary.calls).toBe(2);
   });
 
+  it('contentHash 相同时不同正文不得错误命中', async () => {
+    const primary: ClaimExtractor & { calls: number } = {
+      provider: 'openai', calls: 0,
+      async extract(current) {
+        primary.calls += 1;
+        return { ...localResult, provenance: { ...localResult.provenance, provider: 'openai', inputHash: current.content } };
+      },
+    };
+    const guarded = withCache(primary, new InMemoryExtractionCache(), 'gpt-4o');
+    expect((await guarded.extract(input)).provenance.inputHash).toBe('# A\n');
+    expect((await guarded.extract({ ...input, content: '# B\n' })).provenance.inputHash).toBe('# B\n');
+    expect(primary.calls).toBe(2);
+  });
+
   it('正常结果照旧缓存', async () => {
     const primary: ClaimExtractor & { calls: number } = {
       provider: 'openai',

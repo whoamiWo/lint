@@ -23,12 +23,13 @@ export class InMemoryExtractionCache implements ExtractionCache {
 }
 
 /**
- * 缓存键：provider + model + prompt 版本 + 来源内容哈希。
+ * 缓存键：provider + model + prompt 版本 + 声明的来源哈希 + 实际正文哈希。
  * 不含时间与随机值，保证同输入命中同一键；模型或提示词变化会自动失效。
  */
 export function cacheKeyFor(input: ExtractionInput, provider: string, model: string | undefined): string {
   return createHash('sha256')
     .update([provider, model ?? '', input.promptVersion, input.contentHash, input.sourcePath].join('\u0000'))
+    .update('\u0000').update(input.content)
     .digest('hex');
 }
 
