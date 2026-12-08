@@ -248,12 +248,11 @@ export class SqliteStore implements StorePort {
     return this.#db.transaction(work);
   }
 
-  async #atomic(work: () => Promise<void>): Promise<void> {
+  async #atomic<T>(work: () => Promise<T>): Promise<T> {
     if (this.#db.inTransaction) {
-      await work();
-      return;
+      return work();
     }
-    await this.transaction(work);
+    return this.transaction(work);
   }
 
   async getSchemaVersion(): Promise<number> {
@@ -299,18 +298,13 @@ export class SqliteStore implements StorePort {
 
   async deletePage(pageKey: string): Promise<void> {
     // 无 FK 级联（claims/issues 有历史价值，单独处理）：派生记录一并清掉。
-    this.#db.execSync('BEGIN IMMEDIATE');
-    try {
+    await this.#atomic(async () => {
       this.#db.runSync('DELETE FROM blocks WHERE page_key = ?', [pageKey]);
       this.#db.runSync('DELETE FROM block_provenance WHERE page_key = ?', [pageKey]);
       this.#db.runSync('DELETE FROM claims WHERE page_key = ?', [pageKey]);
       this.#db.runSync('DELETE FROM page_fts WHERE page_key = ?', [pageKey]);
       this.#db.runSync('DELETE FROM pages WHERE page_key = ?', [pageKey]);
-      this.#db.execSync('COMMIT');
-    } catch (error) {
-      this.#db.execSync('ROLLBACK');
-      throw error;
-    }
+    });
   }
 
   async listPages(): Promise<PageSnapshot[]> {
@@ -417,8 +411,7 @@ export class SqliteStore implements StorePort {
     sourcePath: string,
     claims: readonly ClaimRecord[],
   ): Promise<void> {
-    this.#db.execSync('BEGIN IMMEDIATE');
-    try {
+    await this.#atomic(async () => {
       await this.deleteClaimsBySource(pageKey, blockKey, sourcePath);
       for (const claim of claims) {
         this.#db.runSync(
@@ -435,11 +428,7 @@ export class SqliteStore implements StorePort {
             claim.subject, claim.predicate, claim.object],
         );
       }
-      this.#db.execSync('COMMIT');
-    } catch (error) {
-      this.#db.execSync('ROLLBACK');
-      throw error;
-    }
+    });
   }
 
   async deleteClaimsBySource(pageKey: string, blockKey: string, sourcePath: string): Promise<void> {
@@ -461,15 +450,10 @@ export class SqliteStore implements StorePort {
   }
 
   async indexPageText(pageKey: string, path: string, raw: string): Promise<void> {
-    this.#db.execSync('BEGIN IMMEDIATE');
-    try {
+    await this.#atomic(async () => {
       this.#db.runSync('DELETE FROM page_fts WHERE page_key = ?', [pageKey]);
       this.#db.runSync('INSERT INTO page_fts(page_key, body, raw) VALUES (?, ?, ?)', [pageKey, spaceCjk(raw), raw]);
-      this.#db.execSync('COMMIT');
-    } catch (error) {
-      this.#db.execSync('ROLLBACK');
-      throw error;
-    }
+    });
   }
 
   async searchPages(matchQuery: string, limit = 50): Promise<import('@lintwiki/core/ports/store').SearchDocMatch[]> {
@@ -499,17 +483,12 @@ export class SqliteStore implements StorePort {
   }
 
   async rebuildSearchIndex(entries: readonly { pageKey: string; path: string; raw: string }[]): Promise<void> {
-    this.#db.execSync('BEGIN IMMEDIATE');
-    try {
+    await this.#atomic(async () => {
       this.#db.execSync('DELETE FROM page_fts');
       for (const entry of entries) {
         this.#db.runSync('INSERT INTO page_fts(page_key, body, raw) VALUES (?, ?, ?)', [entry.pageKey, spaceCjk(entry.raw), entry.raw]);
       }
-      this.#db.execSync('COMMIT');
-    } catch (error) {
-      this.#db.execSync('ROLLBACK');
-      throw error;
-    }
+    });
   }
 
   async startRun(run: RunSnapshot): Promise<void> {
@@ -573,15 +552,7 @@ export class SqliteStore implements StorePort {
     issues: readonly NewLintIssue[],
     seenAt: string,
   ): Promise<{ created: number; reopened: number }> {
-    this.#db.execSync('BEGIN IMMEDIATE');
-    try {
-      const result = this.#syncIssues(issues, seenAt);
-      this.#db.execSync('COMMIT');
-      return result;
-    } catch (error) {
-      this.#db.execSync('ROLLBACK');
-      throw error;
-    }
+    return this.#atomic(async () => this.#syncIssues(issues, seenAt));
   }
 
   #syncIssues(
@@ -658,16 +629,11 @@ export class SqliteStore implements StorePort {
     issues: readonly NewLintIssue[],
     seenAt: string,
   ): Promise<{ created: number; reopened: number; resolved: number }> {
-    this.#db.execSync('BEGIN IMMEDIATE');
-    try {
+    return this.#atomic(async () => {
       const synced = this.#syncIssues(issues, seenAt);
       const resolved = this.#resolveMissingIssues(pageKey, issues.map((issue) => issue.fingerprint), seenAt);
-      this.#db.execSync('COMMIT');
       return { ...synced, resolved };
-    } catch (error) {
-      this.#db.execSync('ROLLBACK');
-      throw error;
-    }
+    });
   }
 
   async resolveMissingIssues(
