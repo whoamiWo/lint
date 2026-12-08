@@ -6,7 +6,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { silenceKnownWarnings } from '@lintwiki/core/runtime/warnings';
 import { buildMatchQuery } from '@lintwiki/core/search/tokenize';
 import { SqliteStore } from '../src/store';
-import { MIGRATIONS } from '../src/schema';
+import { MIGRATIONS, SCHEMA_VERSION } from '../src/schema';
 
 describe('旧索引升级（S7.47）', () => {
   it('升级到 FTS 时回填已有页面，中文立即可以搜索', async () => {
@@ -24,7 +24,7 @@ describe('旧索引升级（S7.47）', () => {
 
       const store = new SqliteStore({ filename });
       try {
-        expect(await store.getSchemaVersion()).toBe(6);
+        expect(await store.getSchemaVersion()).toBe(SCHEMA_VERSION);
         expect((await store.searchPages(buildMatchQuery('topics')!, 10)).map((page) => page.pageKey)).toEqual(['topics/a']);
         expect((await store.searchPages(buildMatchQuery('知识')!, 10)).map((page) => page.pageKey)).toEqual([]);
         await store.indexPageText('topics/a', 'topics/a.md', '# 知识\n\n缓存');

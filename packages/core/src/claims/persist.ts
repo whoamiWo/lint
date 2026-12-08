@@ -77,6 +77,7 @@ async function persistClaimsWithinTransaction(options: {
   const provenance: BlockProvenanceRecord = {
     pageKey: options.pageKey,
     blockKey: 'claims',
+    sourcePath: sourcePath ?? '',
     provider: options.provenance.provider,
     model: options.provenance.model,
     fallbackFrom: options.provenance.fallbackFrom,

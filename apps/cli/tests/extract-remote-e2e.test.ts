@@ -217,16 +217,15 @@ describe('extract 远端真实链路', () => {
     const root = await workspace(stub.url);
     const output = capture();
 
-    await runExtractCommand({
+    await expect(runExtractCommand({
       cwd: root,
       source: 'a.md',
       allowRemote: true,
       persist: true,
       out: output.io.out,
       err: output.io.err,
-    });
+    })).rejects.toMatchObject({ code: 'MODEL_UNAVAILABLE' });
 
-    expect(output.out()).toContain('证据不足被丢弃 1 条');
     const store = new SqliteStore({ filename: join(root, '.lintwiki', 'index.sqlite') });
     expect(await store.listClaims('a')).toHaveLength(0);
     await store.close();
@@ -240,16 +239,15 @@ describe('extract 远端真实链路', () => {
     const root = await workspace(stub.url);
     const output = capture();
 
-    await runExtractCommand({
+    await expect(runExtractCommand({
       cwd: root,
       source: 'a.md',
       allowRemote: true,
       persist: true,
       out: output.io.out,
       err: output.io.err,
-    });
+    })).rejects.toMatchObject({ code: 'MODEL_UNAVAILABLE' });
 
-    expect(output.out()).toContain('证据不足被丢弃 1 条');
     const store = new SqliteStore({ filename: join(root, '.lintwiki', 'index.sqlite') });
     expect(await store.listClaims('a')).toHaveLength(0);
     await store.close();

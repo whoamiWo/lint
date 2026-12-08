@@ -340,15 +340,15 @@ export class SqliteStore implements StorePort {
 
   async upsertProvenance(record: BlockProvenanceRecord): Promise<void> {
     this.#db.runSync(
-      `INSERT INTO block_provenance(page_key, block_key, provider, model, fallback_from, prompt_version, input_hash,
+      `INSERT INTO block_provenance(page_key, block_key, source_path, provider, model, fallback_from, prompt_version, input_hash,
          input_tokens, output_tokens, estimated_cost_usd, generated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-       ON CONFLICT(page_key, block_key) DO UPDATE SET provider=excluded.provider, model=excluded.model,
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(page_key, block_key, source_path) DO UPDATE SET provider=excluded.provider, model=excluded.model,
          fallback_from=excluded.fallback_from, prompt_version=excluded.prompt_version, input_hash=excluded.input_hash,
          input_tokens=excluded.input_tokens, output_tokens=excluded.output_tokens,
          estimated_cost_usd=excluded.estimated_cost_usd, generated_at=excluded.generated_at`,
-      [record.pageKey, record.blockKey, record.provider, record.model, record.fallbackFrom ?? null, record.promptVersion,
-        record.inputHash, record.inputTokens, record.outputTokens, record.estimatedCostUsd, record.generatedAt],
+      [record.pageKey, record.blockKey, record.sourcePath ?? '', record.provider, record.model, record.fallbackFrom ?? null,
+        record.promptVersion, record.inputHash, record.inputTokens, record.outputTokens, record.estimatedCostUsd, record.generatedAt],
     );
   }
 
@@ -364,7 +364,8 @@ export class SqliteStore implements StorePort {
         throw new LintWikiError('DB_ERROR', { details: { reason: '来源追踪 token 或成本非法。', pageKey: String(row.page_key) } });
       }
       return {
-      pageKey: String(row.page_key), blockKey: String(row.block_key), provider: String(row.provider),
+      pageKey: String(row.page_key), blockKey: String(row.block_key),
+      sourcePath: row.source_path === null || row.source_path === '' ? undefined : String(row.source_path), provider: String(row.provider),
       model: row.model === null ? null : String(row.model),
       fallbackFrom: row.fallback_from === null ? undefined : String(row.fallback_from), promptVersion: String(row.prompt_version),
       inputHash: String(row.input_hash), inputTokens, outputTokens,

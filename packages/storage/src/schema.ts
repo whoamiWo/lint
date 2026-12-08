@@ -1,4 +1,4 @@
-export const SCHEMA_VERSION = 7;
+export const SCHEMA_VERSION = 8;
 
 /**
  * 索引只存可重建数据。所有内容真源仍在 Markdown。
@@ -137,6 +137,34 @@ export const MIGRATIONS: readonly { version: number; sql: readonly string[] }[] 
     sql: [
       // 可空：历史记录无法判断是否由远端降级，不能倒填伪造来源。
       'ALTER TABLE block_provenance ADD COLUMN fallback_from TEXT',
+    ],
+  },
+  {
+    version: 8,
+    sql: [
+      `CREATE TABLE block_provenance_v8 (
+         page_key TEXT NOT NULL,
+         block_key TEXT NOT NULL,
+         source_path TEXT NOT NULL DEFAULT '',
+         provider TEXT NOT NULL,
+         model TEXT,
+         fallback_from TEXT,
+         prompt_version TEXT NOT NULL,
+         input_hash TEXT NOT NULL,
+         input_tokens INTEGER NOT NULL,
+         output_tokens INTEGER NOT NULL,
+         estimated_cost_usd REAL NOT NULL,
+         generated_at TEXT NOT NULL,
+         PRIMARY KEY (page_key, block_key, source_path)
+       )`,
+      `INSERT INTO block_provenance_v8(
+         page_key, block_key, source_path, provider, model, fallback_from,
+         prompt_version, input_hash, input_tokens, output_tokens, estimated_cost_usd, generated_at)
+       SELECT page_key, block_key, '', provider, model, fallback_from,
+         prompt_version, input_hash, input_tokens, output_tokens, estimated_cost_usd, generated_at
+       FROM block_provenance`,
+      'DROP TABLE block_provenance',
+      'ALTER TABLE block_provenance_v8 RENAME TO block_provenance',
     ],
   },
 ];

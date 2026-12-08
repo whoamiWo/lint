@@ -33,6 +33,8 @@ export interface PersistedPlan {
 export interface BlockProvenanceRecord {
   pageKey: string;
   blockKey: string;
+  /** claims 按来源分别记录；普通生成区块不使用该字段。 */
+  sourcePath?: string;
   provider: string;
   model: string | null;
   /** 实际 provider 为降级实现时，记录原远端 provider；无降级则为空。 */

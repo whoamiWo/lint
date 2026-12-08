@@ -22,6 +22,27 @@ const provenance = {
 };
 const usage = { inputTokens: 0, outputTokens: 0, estimatedCostUsd: 0 };
 
+describe('多来源来源追踪（S7.160）', () => {
+  it('同页不同来源不会相互覆盖模型与降级记录', async () => {
+    const store = new SqliteStore({ filename: ':memory:' });
+    for (const [sourcePath, text, model] of [['a.md', '甲。', 'model-a'], ['b.md', '乙。', 'model-b']] as const) {
+      const claims = normalizeClaims({
+        claims: [{ subject: '主题', predicate: '说明', object: text, text, evidence: [{ sourcePath, startLine: 1, endLine: 1, quote: text }] }],
+        sourcePath, sourceContent: `${text}\n`, provenance,
+      });
+      await persistNormalizedClaims({
+        store, pageKey: 'p', sourcePath, sourceContent: `${text}\n`, claims,
+        provenance: { ...provenance, provider: 'local-deterministic', fallbackFrom: 'openai', inputHash: model }, usage,
+      });
+    }
+    const rows = await store.listProvenance('p');
+    expect(rows.map((row) => [row.sourcePath, row.inputHash, row.fallbackFrom])).toEqual([
+      ['a.md', 'model-a', 'openai'], ['b.md', 'model-b', 'openai'],
+    ]);
+    await store.close();
+  });
+});
+
 describe('无效抽取不清空旧结论（S7.159）', () => {
   it('全部证据伪造时拒绝替换并保留原 claims', async () => {
     const store = new SqliteStore({ filename: ':memory:' });
