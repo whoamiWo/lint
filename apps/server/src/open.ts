@@ -1,7 +1,7 @@
 import { execFile } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { isWithinPath } from '@lintwiki/core/fs/path-guard';
+import { isRealPathWithin, isWithinPath } from '@lintwiki/core/fs/path-guard';
 import { LintWikiError } from '@lintwiki/core';
 import { promisify } from 'node:util';
 import type { Workspace } from './workspace.js';
@@ -42,6 +42,7 @@ export function resolveOpenTarget(workspace: Workspace, target: OpenTarget, page
 
   if (!isWithinPath(workspace.root, path)) return { ok: false, reason: '目标不在工作区内。' };
   if (!existsSync(path)) return { ok: false, reason: '目标不存在，请先生成内容。' };
+  if (!isRealPathWithin(workspace.root, path)) return { ok: false, reason: '目标不在工作区内。' };
   return { ok: true, path };
 }
 
