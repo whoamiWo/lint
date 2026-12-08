@@ -102,6 +102,16 @@ describe('静态资源服务', () => {
     expect(await response.text()).not.toContain('S7-DIR-SECRET');
   });
 
+  it('大写扩展名使用正确的 JavaScript MIME', async () => {
+    const { root, instance } = await serveWithWeb();
+    await mkdir(join(root, 'assets'), { recursive: true });
+    await writeFile(join(root, 'assets', 'APP.JS'), 'export const ok = true;');
+    const response = await fetch(`${instance.url}/assets/APP.JS`);
+    expect(response.status).toBe(200);
+    expect(response.headers.get('content-type')).toBe('text/javascript; charset=utf-8');
+    expect(response.headers.get('x-content-type-options')).toBe('nosniff');
+  });
+
   it('静态响应带 x-content-type-options: nosniff', async () => {
     const { instance } = await serveWithWeb();
     const asset = await fetch(`${instance.url}/assets/app.js`);

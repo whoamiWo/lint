@@ -57,7 +57,7 @@ export async function serveStatic(root: string, pathname: string): Promise<{ sta
 
   try {
     const body = await readFile(path);
-    return { status: 200, type: MIME[extname(path)] ?? 'application/octet-stream', body };
+    return { status: 200, type: MIME[extname(path).toLowerCase()] ?? 'application/octet-stream', body };
   } catch {
     return undefined;
   }
