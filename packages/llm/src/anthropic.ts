@@ -5,7 +5,7 @@ import { RemoteExtractor, type RemoteExtractorOptions } from './remote-base.js';
 export class AnthropicExtractor extends RemoteExtractor {
   constructor(options: Omit<RemoteExtractorOptions, 'provider'>) { super({ ...options, provider: 'anthropic' }); }
   protected async request(input: ExtractionInput) {
-    const body = { model: this.options.model, max_tokens: 4096, temperature: 0, messages: [{ role: 'user', content: this.prompt(input) }] };
+    const body = { model: this.modelFor(input), max_tokens: 4096, temperature: 0, messages: [{ role: 'user', content: this.prompt(input) }] };
     const json = await postJson(`${this.options.baseUrl.replace(/\/$/, '')}/v1/messages`, body, {
       ...(this.options.apiKey ? { 'x-api-key': this.options.apiKey } : {}),
       'anthropic-version': '2023-06-01',

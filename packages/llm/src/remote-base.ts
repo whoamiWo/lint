@@ -25,6 +25,10 @@ export abstract class RemoteExtractor implements ClaimExtractor {
 
   protected abstract request(input: ExtractionInput): Promise<{ content: string; inputTokens?: number; outputTokens?: number }>;
 
+  protected modelFor(input: ExtractionInput): string {
+    return input.model ?? this.options.model;
+  }
+
   async extract(input: ExtractionInput): Promise<ExtractionResult> {
     const response = await this.request(input);
     let parsed: unknown;
@@ -32,16 +36,17 @@ export abstract class RemoteExtractor implements ClaimExtractor {
     const validated = RawClaimsResponseSchema.parse(parsed);
     const inputTokens = response.inputTokens ?? Math.ceil(input.content.length / 2);
     const outputTokens = response.outputTokens ?? Math.ceil(response.content.length / 2);
-    const pricing = pricingFor(this.provider, this.options.model);
+    const model = this.modelFor(input);
+    const pricing = pricingFor(this.provider, model);
     const inputPrice = this.options.pricePerMillionInputTokens ?? pricing.input;
     const outputPrice = this.options.pricePerMillionOutputTokens ?? pricing.output;
     const estimatedCostUsd = (inputTokens / 1_000_000) * inputPrice + (outputTokens / 1_000_000) * outputPrice;
-    const inputHash = createHash('sha256').update(`${input.contentHash}\0${input.promptVersion}\0${this.options.model}`).digest('hex');
+    const inputHash = createHash('sha256').update(`${input.contentHash}\0${input.promptVersion}\0${model}`).digest('hex');
     return {
       claims: validated.claims as RawClaim[],
       provenance: {
         provider: this.provider,
-        model: this.options.model,
+        model,
         promptVersion: input.promptVersion,
         inputHash,
         sourceHash: input.contentHash,
