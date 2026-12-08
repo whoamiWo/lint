@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { parseConfig } from '@lintwiki/core/config/schema';
 import { runLintSuite } from '@lintwiki/core/lint/run-suite';
 import { LINT_RULES } from '@lintwiki/core/lint/rules';
+import { appendAdjudication } from '@lintwiki/core/adjudication/jsonl';
 import { SqliteStore } from '@lintwiki/storage/store';
 
 const directories: string[] = [];
@@ -82,6 +83,21 @@ describe('CLAIM_LOW_EVIDENCE', () => {
     await runLintSuite({ config, store, baseDir: root });
 
     expect((await store.listIssues()).some((item) => item.ruleId === 'CLAIM_LOW_EVIDENCE')).toBe(false);
+    await store.close();
+  });
+
+  it('已驳回候选不再触发，已存在的告警会收敛', async () => {
+    const { root, config } = await workspace();
+    const store = new SqliteStore({ filename: join(root, '.lintwiki', 'index.sqlite') });
+    await store.upsertClaims('a', 'claims', [claimRecord('c-rejected', 0.3)]);
+    await runLintSuite({ config, store, baseDir: root });
+    expect((await store.listIssues()).some((item) => item.ruleId === 'CLAIM_LOW_EVIDENCE')).toBe(true);
+    await writeFile(join(root, '.lintwiki', 'adjudications.jsonl'), appendAdjudication('', {
+      id: 'evt-reject', targetType: 'claim', targetKey: 'c-rejected', decision: 'reject',
+      actor: 'test', note: '', evidenceSnapshotHash: 'snap', createdAt: '2026-01-01T00:00:00.000Z',
+    }));
+    await runLintSuite({ config, store, baseDir: root });
+    expect((await store.listIssues()).find((item) => item.ruleId === 'CLAIM_LOW_EVIDENCE')?.status).toBe('resolved');
     await store.close();
   });
 

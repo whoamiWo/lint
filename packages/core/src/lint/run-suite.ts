@@ -72,8 +72,8 @@ export async function runLintSuite(options: RunLintSuiteOptions): Promise<LintSu
   const scopeKeys = [...knownPageKeys].sort();
   const adjudications = await readAdjudications(baseDir);
   const foldedClaims = foldClaimDecisions(adjudications);
-  const acceptedClaimKeys = foldedClaims.acceptedKeys;
   const rejectedClaimKeys = foldedClaims.rejectedKeys;
+  const resolvedClaimKeys = new Set([...foldedClaims.acceptedKeys, ...rejectedClaimKeys]);
   const allClaims = await options.store.listAllClaims();
   const conflicts = computeStoredConflicts(allClaims, { rejectedKeys: rejectedClaimKeys });
   const now = options.now ?? (() => new Date());
@@ -131,7 +131,7 @@ export async function runLintSuite(options: RunLintSuiteOptions): Promise<LintSu
       ...planConflictDrafts(pagePlan, text),
       ...lifecycleDrafts,
       ...claimConflictDrafts(conflicts, pageKey),
-      ...lowEvidenceDrafts(allClaims, pageKey, acceptedClaimKeys),
+      ...lowEvidenceDrafts(allClaims, pageKey, resolvedClaimKeys),
     ].filter((draft) => !isIssueSuppressed(draft, adjudications));
 
     const issueDrafts = drafts.map((draft): NewLintIssue => ({ ...draft }));
@@ -194,10 +194,10 @@ function claimConflictDrafts(
 function lowEvidenceDrafts(
   claims: readonly import('../ports/store.js').ClaimRecord[],
   pageKey: string,
-  acceptedClaimKeys: ReadonlySet<string>,
+  decidedClaimKeys: ReadonlySet<string>,
 ): LintIssueDraft[] {
   return claims
-    .filter((claim) => claim.pageKey === pageKey && claim.blockKey === 'claims' && !acceptedClaimKeys.has(claim.claimKey))
+    .filter((claim) => claim.pageKey === pageKey && claim.blockKey === 'claims' && !decidedClaimKeys.has(claim.claimKey))
     .filter((claim) => claim.confidence === null || claim.confidence < 0.5)
     .map((claim) =>
       makeIssue('CLAIM_LOW_EVIDENCE', {
