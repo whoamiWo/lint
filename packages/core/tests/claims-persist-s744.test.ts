@@ -1,4 +1,4 @@
-import { describe, expect, it, afterEach } from 'vitest';
+import { describe, expect, it, afterEach, vi } from 'vitest';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -21,6 +21,31 @@ const provenance = {
   inputTokens: 0, outputTokens: 0, estimatedCostUsd: 0,
 };
 const usage = { inputTokens: 0, outputTokens: 0, estimatedCostUsd: 0 };
+
+describe('claims 与 provenance 事务（S7.158）', () => {
+  it('来源追踪失败时回滚新 claims 并保留旧版本', async () => {
+    const store = new SqliteStore({ filename: ':memory:' });
+    const sourceContent = '旧结论。\n';
+    const oldClaims = normalizeClaims({
+      claims: [{ subject: '主题', predicate: '说明', object: '旧', text: '旧结论。', evidence: [{ sourcePath: 'a.md', startLine: 1, endLine: 1, quote: '旧结论。' }] }],
+      sourcePath: 'a.md', sourceContent, provenance,
+    });
+    await persistNormalizedClaims({ store, pageKey: 'p', sourcePath: 'a.md', sourceContent, claims: oldClaims, provenance, usage });
+    const newContent = '新结论。\n';
+    const newClaims = normalizeClaims({
+      claims: [{ subject: '主题', predicate: '说明', object: '新', text: '新结论。', evidence: [{ sourcePath: 'a.md', startLine: 1, endLine: 1, quote: '新结论。' }] }],
+      sourcePath: 'a.md', sourceContent: newContent, provenance,
+    });
+    vi.spyOn(store, 'upsertProvenance').mockRejectedValueOnce(new Error('injected provenance failure'));
+    await expect(persistNormalizedClaims({
+      store, pageKey: 'p', sourcePath: 'a.md', sourceContent: newContent, claims: newClaims,
+      provenance: { ...provenance, inputHash: 'new' }, usage,
+    })).rejects.toThrow('injected provenance failure');
+    expect((await store.listClaims('p')).map((claim) => claim.text)).toEqual(['旧结论。']);
+    expect((await store.listProvenance('p'))[0]?.inputHash).toBe('h');
+    await store.close();
+  });
+});
 
 describe('候选落库收敛（S7.44）', () => {
   it('同一来源再次抽取时，该来源旧行号记录被收敛而不是叠加', async () => {

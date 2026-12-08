@@ -16,6 +16,19 @@ export async function persistNormalizedClaims(options: {
   usage: UsageInfo;
   generatedAt?: string;
 }): Promise<{ claims: number; provenance: BlockProvenanceRecord }> {
+  return options.store.transaction?.(() => persistClaimsWithinTransaction(options)) ?? persistClaimsWithinTransaction(options);
+}
+
+async function persistClaimsWithinTransaction(options: {
+  store: StorePort;
+  pageKey: string;
+  sourcePath?: string;
+  sourceContent: string;
+  claims: NormalizedClaims;
+  provenance: ExtractionProvenance;
+  usage: UsageInfo;
+  generatedAt?: string;
+}): Promise<{ claims: number; provenance: BlockProvenanceRecord }> {
   const generatedAt = options.generatedAt ?? new Date().toISOString();
   const claimRecords: ClaimRecord[] = [];
   for (const claim of options.claims.claims) {
