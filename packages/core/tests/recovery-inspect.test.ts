@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach } from 'vitest';
-import { createJournal, markFailed, markIndexed } from '@lintwiki/core/recovery/journal';
+import { createJournal, loadJournal, markFailed, markFileWritten, markIndexed } from '@lintwiki/core/recovery/journal';
 import { inspectRecovery } from '@lintwiki/core/recovery/inspect';
 
 const directories: string[] = [];
@@ -31,6 +31,25 @@ async function setupWorkspace(files: Record<string, string>) {
   }
   return root;
 }
+
+describe('journal 并发更新（S7.151）', () => {
+  it('并发写入两个文件不会丢失其中一个 writtenAt', async () => {
+    const root = await setupWorkspace({});
+    await createJournal(root, {
+      runId: 'concurrent', planId: 'plan-1', startedAt: new Date().toISOString(),
+      files: [
+        { path: 'a.md', beforeHash: null, afterHash: 'a' },
+        { path: 'b.md', beforeHash: null, afterHash: 'b' },
+      ],
+    });
+    await Promise.all([
+      markFileWritten(root, 'concurrent', 'a.md'),
+      markFileWritten(root, 'concurrent', 'b.md'),
+    ]);
+    const journal = await loadJournal(root, 'concurrent');
+    expect(journal?.files.map((file) => file.writeStatus)).toEqual(['written', 'written']);
+  });
+});
 
 describe('进行中恢复的并发保护（S7.150）', () => {
   for (const status of ['writing', 'indexed'] as const) {

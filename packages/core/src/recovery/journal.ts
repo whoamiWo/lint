@@ -87,17 +87,30 @@ export async function loadJournal(root: string, runId: string): Promise<Recovery
   }
 }
 
+// 单个 Node 进程内按 journal 串行化 read-modify-write，防止并行写文件时互相覆盖状态。
+const journalUpdates = new Map<string, Promise<unknown>>();
+
 async function updateJournal(
   root: string,
   runId: string,
   mutate: (journal: RecoveryJournal) => RecoveryJournal,
 ): Promise<RecoveryJournal> {
-  const current = await loadJournal(root, runId);
-  if (!current) throw new Error(`找不到恢复记录：${runId}`);
-  const next = mutate({ ...current, files: current.files.map((file) => ({ ...file })) });
-  next.updatedAt = new Date().toISOString();
-  await writeJsonAtomic(journalPath(root, runId), next);
-  return next;
+  const key = journalPath(root, runId);
+  const previous = journalUpdates.get(key) ?? Promise.resolve();
+  const updated = previous.then(async () => {
+    const current = await loadJournal(root, runId);
+    if (!current) throw new Error(`找不到恢复记录：${runId}`);
+    const next = mutate({ ...current, files: current.files.map((file) => ({ ...file })) });
+    next.updatedAt = new Date().toISOString();
+    await writeJsonAtomic(key, next);
+    return next;
+  });
+  const queued = updated.catch(() => undefined);
+  journalUpdates.set(key, queued);
+  void queued.then(() => {
+    if (journalUpdates.get(key) === queued) journalUpdates.delete(key);
+  });
+  return updated;
 }
 
 export async function markFileWritten(
