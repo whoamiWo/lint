@@ -27,6 +27,15 @@ export async function repairIndex(options: {
   store: StorePort;
   baseDir?: string;
 }): Promise<RepairIndexResult> {
+  // 来源、页面与 FTS 必须作为同一个派生索引快照提交；单页失败不能留下半新索引。
+  return options.store.transaction?.(() => repairIndexWithinTransaction(options)) ?? repairIndexWithinTransaction(options);
+}
+
+async function repairIndexWithinTransaction(options: {
+  config: LintWikiConfig;
+  store: StorePort;
+  baseDir?: string;
+}): Promise<RepairIndexResult> {
   const baseDir = options.baseDir ?? process.cwd();
   const sourcesDir = resolve(baseDir, options.config.sources);
   const wikiDir = resolve(baseDir, options.config.wiki);

@@ -1,5 +1,5 @@
 import { inspectRecovery } from '@lintwiki/core/recovery/inspect';
-import { listJournalFiles, markCompleted, markRecovered } from '@lintwiki/core/recovery/journal';
+import { listJournalFiles, markCompleted, markFailed, markRecovered } from '@lintwiki/core/recovery/journal';
 import { repairIndex } from '@lintwiki/core/recovery/repair-index';
 import { runLintSuite } from '@lintwiki/core/lint/run-suite';
 import { loadConfigFromWorkspace } from './preview.js';
@@ -56,10 +56,20 @@ export async function runDoctorCommand(options: DoctorOptions): Promise<number> 
       return 0;
     }
 
-    const report = await inspectRecovery(options.cwd, {
+    let report = await inspectRecovery(options.cwd, {
       runId: options.runId,
       wikiDir: resolve(options.cwd, config.wiki),
     });
+    // 只有用户在工作区锁内显式要求恢复时，才接管进程遗留的进行中 journal。
+    // 只读 inspect 和普通诊断仍拒绝自动操作，避免与正在运行的 apply 竞争。
+    if (options.recover && report.status === 'failed_unsafe' &&
+        report.blockers.some((blocker) => blocker.includes('仍处于进行中状态'))) {
+      await markFailed(options.cwd, options.runId, 'doctor --recover 接管进程退出后遗留的运行。');
+      report = await inspectRecovery(options.cwd, {
+        runId: options.runId,
+        wikiDir: resolve(options.cwd, config.wiki),
+      });
+    }
 
     if (options.json && !options.recover && !options.markCompleted) {
       options.out(`${JSON.stringify(report, null, 2)}\n`);

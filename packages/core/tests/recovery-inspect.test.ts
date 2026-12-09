@@ -1,10 +1,13 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach } from 'vitest';
 import { createJournal, loadJournal, markFailed, markFileWritten, markIndexed } from '@lintwiki/core/recovery/journal';
 import { inspectRecovery } from '@lintwiki/core/recovery/inspect';
+import { repairIndex } from '@lintwiki/core/recovery/repair-index';
+import { DEFAULT_CONFIG } from '@lintwiki/core/config/schema';
+import { SqliteStore } from '@lintwiki/storage';
 
 const directories: string[] = [];
 async function tempDir(): Promise<string> {
@@ -31,6 +34,39 @@ async function setupWorkspace(files: Record<string, string>) {
   }
   return root;
 }
+
+describe('索引重建事务（S7.154）', () => {
+  it('后续页面失败时先前页面和来源一并回滚', async () => {
+    const root = await setupWorkspace({ 'a.md': 'new a', 'b.md': 'new b' });
+    await writeFile(join(root, 'sources', 'a.md'), 'source');
+    const store = new SqliteStore({ filename: join(root, '.lintwiki', 'index.sqlite') });
+
+    vi.spyOn(store, 'upsertPage').mockImplementation(async (page) => {
+      if (page.pageKey === 'b') throw new Error('injected failure');
+      return store.transaction(() => originalPage(page));
+    });
+    const originalPage = Object.getPrototypeOf(store).upsertPage.bind(store) as typeof store.upsertPage;
+    try {
+      await expect(repairIndex({ store, config: DEFAULT_CONFIG, baseDir: root })).rejects.toThrow('injected failure');
+      expect(await store.listPages()).toEqual([]);
+      expect(await store.listSources()).toEqual([]);
+    } finally {
+      await store.close();
+    }
+  });
+});
+
+describe('损坏 journal 的结构校验（S7.152）', () => {
+  it.each([
+    { runId: 'different', planId: 'p', status: 'writing', startedAt: '2026-01-01', updatedAt: '2026-01-01', files: [] },
+    { runId: 'broken', planId: 'p', status: 'writing', startedAt: '2026-01-01', updatedAt: '2026-01-01' },
+  ])('语法正确但结构错误时以 DB_ERROR 拒绝', async (content) => {
+    const root = await setupWorkspace({});
+    await mkdir(join(root, '.lintwiki', 'recovery'), { recursive: true });
+    await writeFile(join(root, '.lintwiki', 'recovery', 'run-broken.json'), JSON.stringify(content));
+    await expect(loadJournal(root, 'broken')).rejects.toMatchObject({ code: 'DB_ERROR' });
+  });
+});
 
 describe('journal 并发更新（S7.151）', () => {
   it('并发写入两个文件不会丢失其中一个 writtenAt', async () => {
@@ -193,7 +229,6 @@ describe('恢复检查 inspectRecovery', () => {
       runId: 'r7', planId: 'p7', startedAt: '2026-01-01T00:00:00.000Z',
       files: [{ path: '../outside.md', beforeHash: null, afterHash: 'H' }],
     });
-    await markFailed(root, 'r7', '可疑路径');
 
     const report = await inspectRecovery(root, { runId: 'r7', hashOf: () => 'H' });
     expect(report.status).toBe('corrupt-journal');

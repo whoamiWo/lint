@@ -75,16 +75,13 @@ export async function createJournal(root: string, input: CreateJournalInput): Pr
 export async function loadJournal(root: string, runId: string): Promise<RecoveryJournal | undefined> {
   // 路径校验在 try 之外：非法 runId 不是「记录不存在」。
   const target = journalPath(root, runId);
-  try {
-    return JSON.parse(await readFile(target, 'utf8')) as RecoveryJournal;
-  } catch (error) {
-    if (typeof error === 'object' && error !== null && 'code' in error && error.code === 'ENOENT') return undefined;
-    throw new LintWikiError('DB_ERROR', {
-      detailMessage: '恢复记录损坏或不可读，请检查 .lintwiki/recovery 下对应的 JSON 文件。',
-      cause: error,
-      details: { runId },
-    });
-  }
+  const outcome = await readJournal(root, runId);
+  if (outcome.kind === 'missing') return undefined;
+  if (outcome.kind === 'ok') return outcome.journal;
+  throw new LintWikiError('DB_ERROR', {
+    detailMessage: `恢复记录损坏或不可读，请检查 .lintwiki/recovery 下对应的 JSON 文件：${outcome.reason}`,
+    details: { runId, path: target },
+  });
 }
 
 // 单个 Node 进程内按 journal 串行化 read-modify-write，防止并行写文件时互相覆盖状态。

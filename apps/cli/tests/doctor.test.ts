@@ -85,6 +85,18 @@ describe('doctor 命令', () => {
     expect((await loadJournal(root, 'run-2'))?.status).toBe('recovered');
   });
 
+  it('显式 recover 能接管进程退出后遗留的 writing journal（S7.153）', async () => {
+    const root = await workspace();
+    await writeFile(join(root, 'wiki', 'a.md'), 'generated content\n');
+    await createJournal(root, {
+      runId: 'run-stale', planId: 'p', startedAt: '2026-01-01T00:00:00.000Z',
+      files: [{ path: 'a.md', beforeHash: null, afterHash: sha256('generated content\n') }],
+    });
+    const output = capture();
+    expect(await runAsync(['doctor', '--run', 'run-stale', '--recover'], output.io, root)).toBe(0);
+    expect((await loadJournal(root, 'run-stale'))?.status).toBe('recovered');
+  });
+
   it('recover --json 输出机器可读的恢复结果', async () => {
     const root = await workspace();
     await writeFile(join(root, 'wiki', 'a.md'), 'generated content\n');
