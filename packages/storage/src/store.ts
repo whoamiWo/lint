@@ -352,6 +352,18 @@ export class SqliteStore implements StorePort {
     );
   }
 
+  async deleteProvenanceBySource(pageKey: string, blockKey: string, sourcePath: string): Promise<void> {
+    this.#db.runSync('DELETE FROM block_provenance WHERE page_key = ? AND block_key = ? AND source_path = ?', [
+      pageKey, blockKey, sourcePath,
+    ]);
+  }
+
+  async reconcileProvenanceSources(sourcePaths: readonly string[]): Promise<void> {
+    const placeholders = sourcePaths.map(() => '?').join(',');
+    const condition = sourcePaths.length > 0 ? ` AND source_path NOT IN (${placeholders})` : '';
+    this.#db.runSync(`DELETE FROM block_provenance WHERE block_key = 'claims' AND source_path <> ''${condition}`, sourcePaths);
+  }
+
   async listProvenance(pageKey: string): Promise<BlockProvenanceRecord[]> {
     const rows = this.#db.allSync<Row>('SELECT * FROM block_provenance WHERE page_key = ? ORDER BY block_key', [pageKey]);
     return rows.map((row) => {

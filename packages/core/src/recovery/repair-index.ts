@@ -70,8 +70,11 @@ async function repairIndexWithinTransaction(options: {
   for (const claim of await options.store.listAllClaims()) {
     if (claim.blockKey === 'claims' && !seenSources.has(claim.sourcePath)) {
       await options.store.replaceClaimsForSource?.(claim.pageKey, 'claims', claim.sourcePath, []);
+      await options.store.deleteProvenanceBySource?.(claim.pageKey, 'claims', claim.sourcePath);
     }
   }
+  // 来源可能在 claims 已为空或尚未登记 sources 时消失；按真实扫描集合统一收敛。
+  await options.store.reconcileProvenanceSources?.([...seenSources]);
 
   let deletedSources = 0;
   for (const existing of existingSources) {

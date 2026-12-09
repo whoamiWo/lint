@@ -145,6 +145,10 @@ export interface StorePort {
   reconcileBlocks?(pageKey: string, blockKeys: readonly string[]): Promise<void>;
   upsertProvenance(record: BlockProvenanceRecord): Promise<void>;
   listProvenance(pageKey: string): Promise<BlockProvenanceRecord[]>;
+  /** 来源消失时与该来源 claims 同步清理生成记录。 */
+  deleteProvenanceBySource?(pageKey: string, blockKey: string, sourcePath: string): Promise<void>;
+  /** 重建时按当前来源集合收敛所有页面下的候选生成记录。 */
+  reconcileProvenanceSources?(sourcePaths: readonly string[]): Promise<void>;
   /**
    * 同步候选结论。
    * replace=true 时把该 (pageKey, blockKey) 下不在集合内的旧记录删除：
