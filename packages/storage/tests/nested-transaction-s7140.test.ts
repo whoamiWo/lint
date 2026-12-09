@@ -1,6 +1,36 @@
 import { describe, expect, it } from 'vitest';
 import { SqliteStore } from '../src/store';
 
+describe('独立原子写入不借用恢复事务（S7.169）', () => {
+  it('外层事务回滚不删除独立请求已完成的页面和 FTS 写入', async () => {
+    const store = new SqliteStore({ filename: ':memory:' });
+    let releaseRepair!: () => void;
+    let repairStarted!: () => void;
+    const mayFinish = new Promise<void>((resolve) => { releaseRepair = resolve; });
+    const started = new Promise<void>((resolve) => { repairStarted = resolve; });
+    const repair = store.transaction(async () => {
+      await store.indexPageText('old', 'old.md', 'old');
+      repairStarted();
+      await mayFinish;
+      throw new Error('repair failed');
+    });
+    await started;
+    await new Promise((resolve) => setImmediate(resolve));
+    const write = store.transaction(async () => {
+      await store.upsertPage({ pageKey: 'new', path: 'new.md', contentHash: 'h', updatedAt: '1' });
+      await store.indexPageText('new', 'new.md', 'new');
+    });
+    await new Promise((resolve) => setImmediate(resolve));
+    // 独立写入排队等待外层事务结束，不能反过来阻塞外层收尾。
+    releaseRepair();
+    await expect(repair).rejects.toThrow('repair failed');
+    await write;
+    expect(await store.getPage('new')).toMatchObject({ pageKey: 'new' });
+    expect((await store.searchPages('new')).map((page) => page.pageKey)).toEqual(['new']);
+    await store.close();
+  });
+});
+
 describe('存储写操作加入外层事务（S7.140）', () => {
   it('事务内更新页面和搜索索引可以一起提交', async () => {
     const store = new SqliteStore({ filename: ':memory:' });

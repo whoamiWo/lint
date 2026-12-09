@@ -249,9 +249,8 @@ export class SqliteStore implements StorePort {
   }
 
   async #atomic<T>(work: () => Promise<T>): Promise<T> {
-    if (this.#db.inTransaction) {
-      return work();
-    }
+    // inTransaction 是连接级全局状态，不能代表当前异步调用属于该事务。
+    // transaction 用 AsyncLocalStorage 识别真实嵌套，并把独立写入排入写队列。
     return this.transaction(work);
   }
 
