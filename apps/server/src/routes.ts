@@ -450,18 +450,22 @@ async function recoverRun(workspace: Workspace, runId: string): Promise<ApiResul
   let report = await inspectRecovery(workspace.root, { runId, wikiDir });
   // 先判定可恢复，再清理临时文件：另一个实例可能正在用同一目录跑运行，
   // 对非可恢复（或不存在）的 runId 先行清理会误删正在进行的原子写。
-  if (report.status !== 'recoverable' && report.status !== 'not_applied') {
+  // 上次恢复可能已把 journal 标记 completed，却在计划状态收口前失败；允许继续重试。
+  const retryCompleted = report.status === 'completed' && report.planId !== undefined &&
+    ['planned', 'applying'].includes((await workspace.store.getPlan(report.planId))?.status ?? '');
+  if (report.status !== 'recoverable' && report.status !== 'not_applied' && !retryCompleted) {
     return fail('RECOVERY_UNSAFE', { report });
   }
   const removedTempFiles = await cleanupTempFiles(workspace.root, wikiDir, report.files.map((file) => file.path));
   if (removedTempFiles > 0) report = await inspectRecovery(workspace.root, { runId, wikiDir });
-  if (report.status !== 'recoverable' && report.status !== 'not_applied') {
+  if (report.status !== 'recoverable' && report.status !== 'not_applied' && !retryCompleted) {
     return fail('RECOVERY_UNSAFE', { report });
   }
   const repaired = await repairIndex({ config: workspace.config, store: workspace.store, baseDir: workspace.root });
   const lint = await runLintSuite({ config: workspace.config, store: workspace.store, baseDir: workspace.root });
   if (report.planId && ['planned', 'applying'].includes((await workspace.store.getPlan(report.planId))?.status ?? '')) {
-    await workspace.store.updatePlanStatus(report.planId, report.status === 'not_applied' ? 'planned' : 'applied');
+    await workspace.store.updatePlanStatus(report.planId,
+      report.status === 'not_applied' ? 'planned' : 'applied');
   }
   await markRecovered(workspace.root, runId);
   return ok({ ok: true, runId, repaired, lint, removedTempFiles });
@@ -574,8 +578,8 @@ async function adjudicateConflictExclusive(workspace: Workspace, body: unknown):
   const decisions = foldClaimDecisions(events);
   const allClaims = await workspace.store.listAllClaims();
   const conflicts = computeStoredConflicts(allClaims, { rejectedKeys: decisions.rejectedKeys });
-  const target = conflicts.find((conflict) => conflict.conflictKey === request.conflictKey);
   const historicalConflictKeys = new Set(computeStoredConflicts(allClaims).map((conflict) => conflict.conflictKey));
+  const target = conflicts.find((conflict) => conflict.conflictKey === request.conflictKey);
   // 已裁决的冲突不能覆盖另一用户刚提交的选择；从未存在的冲突仍是 404。
   if (!target) {
     const alreadyResolved = historicalConflictKeys.has(request.conflictKey);

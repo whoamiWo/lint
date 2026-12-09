@@ -2,7 +2,8 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { createJournal, markFailed } from '@lintwiki/core/recovery/journal';
+import { createJournal, markCompleted, markFailed } from '@lintwiki/core/recovery/journal';
+import { handleApi } from '../src/routes';
 import { ERROR_MESSAGES, buildPlan } from '@lintwiki/core';
 import { openWorkspace } from '../src/workspace';
 import { startServer } from '../src/index';
@@ -80,6 +81,23 @@ describe('恢复接口的错误体', () => {
       });
       expect(response.status).toBe(200);
       expect((await ws.store.getPlan(plan.id))?.status).toBe('planned');
+    } finally { await ws.close(); }
+  });
+});
+
+describe('恢复终态重试（S7.166）', () => {
+  it('journal 已 completed 时仍收口 applying 计划', async () => {
+    const root = await workspace();
+    const ws = await openWorkspace(root);
+    try {
+      await writeFile(join(root, 'sources', 'a.md'), '# A\n');
+      const plan = await buildPlan({ config: ws.config, store: ws.store, baseDir: root });
+      await ws.store.claimPlan(plan.id);
+      await createJournal(root, { runId: 'r-retry', planId: plan.id, startedAt: new Date().toISOString(), files: [] });
+      await markCompleted(root, 'r-retry');
+      const result = await handleApi(ws, { method: 'POST', path: '/api/recovery/r-retry/recover', body: {} });
+      expect(result.status).toBe(200);
+      expect((await ws.store.getPlan(plan.id))?.status).toBe('applied');
     } finally { await ws.close(); }
   });
 });
