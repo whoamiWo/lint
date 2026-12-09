@@ -30,9 +30,9 @@ async function persistClaimsWithinTransaction(options: {
   usage: UsageInfo;
   generatedAt?: string;
 }): Promise<{ claims: number; provenance: BlockProvenanceRecord }> {
-  if (options.claims.claims.length === 0 && options.claims.dropped.length > 0) {
+  if (options.claims.dropped.length > 0) {
     throw new LintWikiError('MODEL_UNAVAILABLE', {
-      detailMessage: '本次抽取没有通过证据校验，已保留原有结论；请重试或检查模型输出。',
+      detailMessage: '本次抽取包含未通过证据校验的候选，已保留原有结论；请重试或检查模型输出。',
       details: { dropped: options.claims.dropped.map((drop) => drop.reason) },
     });
   }

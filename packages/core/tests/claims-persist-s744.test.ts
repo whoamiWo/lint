@@ -43,6 +43,30 @@ describe('多来源来源追踪（S7.160）', () => {
   });
 });
 
+describe('部分无效抽取不清空旧结论（S7.167）', () => {
+  it('一条伪造证据也拒绝覆盖全部旧结论', async () => {
+    const store = new SqliteStore({ filename: ':memory:' });
+    const sourceContent = '旧结论。\n新结论。\n';
+    const raw = (text: string, line: number, quote = text) => ({
+      subject: 'S', predicate: 'P', object: text, text,
+      evidence: [{ sourcePath: 'a.md', startLine: line, endLine: line, quote }],
+    });
+    const first = normalizeClaims({
+      claims: [raw('旧结论。', 1), raw('新结论。', 2)], sourcePath: 'a.md', sourceContent, provenance,
+    });
+    await persistNormalizedClaims({ store, pageKey: 'p', sourcePath: 'a.md', sourceContent, claims: first, provenance, usage });
+    const partial = normalizeClaims({
+      claims: [raw('新结论。', 2), raw('伪造。', 1, '原文不存在')], sourcePath: 'a.md', sourceContent, provenance,
+    });
+    expect(partial.claims).toHaveLength(1);
+    await expect(persistNormalizedClaims({
+      store, pageKey: 'p', sourcePath: 'a.md', sourceContent, claims: partial, provenance, usage,
+    })).rejects.toMatchObject({ code: 'MODEL_UNAVAILABLE' });
+    expect((await store.listClaims('p')).map((claim) => claim.text).sort()).toEqual(['新结论。', '旧结论。']);
+    await store.close();
+  });
+});
+
 describe('无效抽取不清空旧结论（S7.159）', () => {
   it('全部证据伪造时拒绝替换并保留原 claims', async () => {
     const store = new SqliteStore({ filename: ':memory:' });
