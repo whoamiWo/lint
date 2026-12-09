@@ -6,6 +6,7 @@ import { buildPlan } from '@lintwiki/core/plan/build-plan';
 import { applyPlan } from '@lintwiki/core/apply/apply-plan';
 import { appendAdjudicationToFile } from '@lintwiki/core/adjudication/append';
 import { parseConfig } from '@lintwiki/core/config/schema';
+import { repairIndex } from '@lintwiki/core/recovery/repair-index';
 import { SqliteStore } from '@lintwiki/storage';
 
 describe('删除来源后的人工裁决（S7.165）', () => {
@@ -39,6 +40,9 @@ describe('删除来源后的人工裁决（S7.165）', () => {
       const page = await readFile(join(root, 'wiki', 'p.md'), 'utf8');
       expect(page).toContain('Accepted a.md');
       expect(page).toContain('Accepted b.md');
+      expect((await store.listAllClaims()).some((claim) => claim.text === 'Accepted a.md')).toBe(true);
+      await repairIndex({ config, store, baseDir: root });
+      expect((await store.listAllClaims()).some((claim) => claim.text === 'Accepted a.md')).toBe(true);
     } finally {
       await store.close();
       await rm(root, { recursive: true, force: true });

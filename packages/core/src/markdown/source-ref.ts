@@ -43,7 +43,7 @@ export function parseSourceAnnotation(row: string): {
   accepted: boolean;
 } | undefined {
   // code span 用反向引用匹配成对的反引号，内容可以是任意字符（包括反引号）。
-  const match = /^\s*[-*+]\s+([\s\S]+?)（来源：(`+)([\s\S]*?)\2(?: · 已接受)?）\s*$/.exec(row);
+  const match = /^\s*[-*+]\s+([\s\S]+?)（来源：(`+)([\s\S]*?)\2(?: · 已接受)?(?: · 来源已移除)?）\s*$/.exec(row);
   if (!match) return undefined;
   const raw = match[3] ?? '';
   const trimmed = raw.startsWith(' ') && raw.endsWith(' ') ? raw.slice(1, -1) : raw;
