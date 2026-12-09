@@ -1,9 +1,9 @@
 import type { ClaimExtractor, ExtractionInput, ExtractionResult } from '@lintwiki/core/ports/llm';
 import { ProviderHttpError } from './http.js';
 
-/** 4xx 是配置性问题（密钥、模型名、请求体），重试或降级都救不了，必须原样抛出。 */
+/** 除限流/配额外的 4xx 是配置性问题；429 可降级继续完成离线抽取。 */
 function isConfigurationFailure(error: unknown): boolean {
-  return error instanceof ProviderHttpError && error.status >= 400 && error.status < 500;
+  return error instanceof ProviderHttpError && error.status >= 400 && error.status < 500 && error.status !== 429;
 }
 
 function messageOf(error: unknown): string {

@@ -44,6 +44,13 @@ describe('回退策略（S7.44）', () => {
     expect(fallback.calls).toBe(0);
   });
 
+  it('429 限流允许降级，不误报为配置失败（S7.164）', async () => {
+    const fallback = fake(async () => ok);
+    const result = await withFallback(fake(async () => { throw new ProviderHttpError(429, '模型服务返回 HTTP 429。'); }), fallback).extract(input);
+    expect(result.provenance.fallbackFrom).toBe('openai');
+    expect(fallback.calls).toBe(1);
+  });
+
   it('503 是服务端临时故障，允许降级并标记来源', async () => {
     const fallback = fake(async () => ok);
     const result = await withFallback(fake(async () => { throw new ProviderHttpError(503, '模型服务返回 HTTP 503。'); }), fallback).extract(input);
