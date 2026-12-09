@@ -119,6 +119,23 @@ describe('冲突 API', () => {
     expect(events.filter((event) => event.decision === 'reject')).toHaveLength(1);
   });
 
+  it('并发选择不同胜方仅一个成功（S7.163）', async () => {
+    const { workspace } = await seeded();
+    const list = await handleApi(workspace, { method: 'GET', path: '/api/conflicts', body: undefined });
+    const conflictKey = (list.body as { conflicts: Array<{ conflictKey: string }> }).conflicts[0]!.conflictKey;
+    const adjudicate = (winnerClaimKey: string) => handleApi(workspace, {
+      method: 'POST', path: '/api/conflicts/adjudicate', body: { conflictKey, winnerClaimKey },
+    });
+    const results = await Promise.all([adjudicate('c1'), adjudicate('c2')]);
+    expect(results.map((result) => result.status).sort()).toEqual([200, 409]);
+    const success = results.find((result) => result.status === 200)!;
+    const winner = (success.body as { winner: string }).winner;
+    const claims = await handleApi(workspace, { method: 'GET', path: '/api/claims', body: undefined });
+    const statuses = new Map((claims.body as Array<{ claimKey: string; status: string }>).map((item) => [item.claimKey, item.status]));
+    expect(statuses.get(winner)).toBe('accepted');
+    expect(statuses.get(winner === 'c1' ? 'c2' : 'c1')).toBe('rejected');
+  });
+
   it('胜方不在冲突组内时拒绝', async () => {
     const { workspace } = await seeded();
     const list = await handleApi(workspace, { method: 'GET', path: '/api/conflicts', body: undefined });

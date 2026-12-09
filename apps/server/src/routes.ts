@@ -544,7 +544,24 @@ async function listConflicts(workspace: Workspace): Promise<ApiResult> {
   return ok({ conflicts });
 }
 
+const conflictDecisions = new WeakMap<Workspace, Promise<unknown>>();
+
+/** 同一服务进程内串行执行完整读-判-写；过期请求绝不覆盖已提交胜方。 */
 async function adjudicateConflict(workspace: Workspace, body: unknown): Promise<ApiResult> {
+  const previous = conflictDecisions.get(workspace) ?? Promise.resolve();
+  const current = previous.then(
+    () => adjudicateConflictExclusive(workspace, body),
+    () => adjudicateConflictExclusive(workspace, body),
+  );
+  conflictDecisions.set(workspace, current);
+  try {
+    return await current;
+  } finally {
+    if (conflictDecisions.get(workspace) === current) conflictDecisions.delete(workspace);
+  }
+}
+
+async function adjudicateConflictExclusive(workspace: Workspace, body: unknown): Promise<ApiResult> {
   const textError = adjudicationTextError(body);
   if (textError) return textError;
   const request = (body ?? {}) as { conflictKey?: string; winnerClaimKey?: string; note?: string };
@@ -558,7 +575,14 @@ async function adjudicateConflict(workspace: Workspace, body: unknown): Promise<
   const allClaims = await workspace.store.listAllClaims();
   const conflicts = computeStoredConflicts(allClaims, { rejectedKeys: decisions.rejectedKeys });
   const target = conflicts.find((conflict) => conflict.conflictKey === request.conflictKey);
-  if (!target) return fail('NOT_FOUND', { conflictKey: request.conflictKey });
+  const historicalConflictKeys = new Set(computeStoredConflicts(allClaims).map((conflict) => conflict.conflictKey));
+  // 已裁决的冲突不能覆盖另一用户刚提交的选择；从未存在的冲突仍是 404。
+  if (!target) {
+    const alreadyResolved = historicalConflictKeys.has(request.conflictKey);
+    return alreadyResolved
+      ? fail('BLOCK_CONFLICT', { reason: '该冲突已由另一项裁决处理，请刷新后查看最新状态。', conflictKey: request.conflictKey })
+      : fail('NOT_FOUND', { conflictKey: request.conflictKey });
+  }
   if (!target.claims.some((claim) => claim.claimKey === request.winnerClaimKey)) {
     return fail('CONFIG_INVALID', { field: 'winnerClaimKey', reason: '胜方必须是冲突组成员之一。' });
   }
