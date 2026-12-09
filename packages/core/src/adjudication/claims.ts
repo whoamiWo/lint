@@ -44,7 +44,7 @@ export function foldClaimDecisions(events: readonly AdjudicationEvent[]): ClaimD
     if (event.targetType !== 'claim') continue;
     for (const key of [event.targetKey, ...(event.legacyTargetKeys ?? [])]) {
       seen.add(key);
-      if (!canonical.has(key)) canonical.set(key, event.targetKey);
+      if (!canonical.has(key) || event.legacyTargetKeys?.includes(key)) canonical.set(key, event.targetKey);
       if (event.decision !== 'defer') {
         const previous = terminal.get(key);
         const stableRejected = previous?.targetKey !== key &&
@@ -54,7 +54,8 @@ export function foldClaimDecisions(events: readonly AdjudicationEvent[]): ClaimD
       }
     }
   }
-  for (const key of seen) {
+  // 优先处理稳定键，再让旧键跟随已接受的稳定身份；保持旧有稳定键 reject 优先规则。
+  for (const key of [...seen].sort((a, b) => Number(a !== canonical.get(a)) - Number(b !== canonical.get(b)))) {
     const event = terminal.get(key);
     if (!event) continue;
     if (event.decision === 'reject' || event.decision === 'mute' ||
@@ -65,7 +66,8 @@ export function foldClaimDecisions(events: readonly AdjudicationEvent[]): ClaimD
       rejectedKeys.add(key);
       continue;
     }
-    const acceptedPayload = findPayload(events, key);
+    const acceptedPayload = findPayload(events, key) ??
+      (canonical.get(key) !== key ? findPayload(events, canonical.get(key) ?? key) : undefined);
     if (!acceptedPayload) continue;
     accepted.push({ ...acceptedPayload, claimKey: key, acceptedAt: event.createdAt });
     acceptedKeys.add(key);
@@ -73,7 +75,13 @@ export function foldClaimDecisions(events: readonly AdjudicationEvent[]): ClaimD
 
   // 同一 claim 只保留一条，避免重复 accept 造成重复条目。
   const unique = new Map<string, AcceptedClaim>();
-  for (const claim of accepted) unique.set(claim.claimKey, claim);
+  for (const claim of accepted) {
+    // accept/merge 的别名指向同一稳定结论，旧键条目不能因自身 payload 再保留一份。
+    // reject 已在上面逐键处理，不受这里的接受投影去重影响。
+    const stableKey = canonical.get(claim.claimKey) ?? claim.claimKey;
+    if (canonical.get(claim.claimKey) !== claim.claimKey && acceptedKeys.has(stableKey)) continue;
+    unique.set(stableKey, { ...claim, claimKey: stableKey });
+  }
   return { accepted: [...unique.values()], rejectedKeys, acceptedKeys };
 }
 
@@ -159,8 +167,6 @@ export async function applyConflictDecision(options: {
   note?: string;
   store: ConflictIssuePort;
   append: (event: AdjudicationEvent) => Promise<void>;
-  /** 明确携带同一结论的旧键；由 core 保证 resolve 与单条裁决的迁移语义一致。 */
-  legacyTargetKeys?: readonly string[];
   /** resolve 时必填：胜方（接受并写入 payload）。 */
   winner?: ConflictClaimRef;
   /** resolve 时必填：全部成员（胜方以外的会被驳回）。 */
@@ -196,7 +202,7 @@ export async function applyConflictDecision(options: {
       note,
       evidenceSnapshotHash: `${winner.sourcePath}:${winner.startLine}:${winner.endLine}`,
       createdAt: now,
-      ...(options.legacyTargetKeys ? { legacyTargetKeys: [...options.legacyTargetKeys] } : {}),
+      ...(winner.legacyTargetKeys ? { legacyTargetKeys: [...winner.legacyTargetKeys] } : {}),
       payload: {
         text: winner.text,
         sourcePath: winner.sourcePath,

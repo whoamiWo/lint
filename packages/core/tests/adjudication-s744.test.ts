@@ -45,6 +45,27 @@ function event(targetKey: string, decision: 'accept' | 'reject' | 'defer'): Adju
   };
 }
 
+describe('冲突胜方的旧键（S7.170）', () => {
+  it('accept 携带胜方旧键，历史接受不会重复保留', async () => {
+    const events: AdjudicationEvent[] = [];
+    const payload = { text: '使用 Redis。', sourcePath: 'a.md', startLine: 1, endLine: 1, provider: 'local-deterministic' as const };
+    await applyConflictDecision({
+      events: [], pageKey: 'p', conflictKey: 'c', decision: 'resolve',
+      store: { listIssues: async () => [], setIssueStatus: async () => undefined },
+      append: async (event) => { events.push(event); },
+      winner: { claimKey: 'new', legacyTargetKeys: ['old'], ...payload },
+      members: [{ claimKey: 'new', legacyTargetKeys: ['old'], ...payload }],
+    });
+    const winner = events.find((event) => event.targetType === 'claim' && event.decision === 'accept');
+    expect(winner?.legacyTargetKeys).toEqual(['old']);
+    const folded = foldClaimDecisions([{
+      id: 'historical-accept', targetType: 'claim', targetKey: 'old', decision: 'accept', actor: 'local-user',
+      note: '', evidenceSnapshotHash: 'a.md:1:1', createdAt: '1', payload,
+    }, ...events]);
+    expect(folded.accepted.map((claim) => claim.claimKey)).toEqual(['new']);
+  });
+});
+
 describe('别名裁决折叠（S7.149）', () => {
   it('稳定键驳回后，历史键 accept 不能复活同一结论', () => {
     const base = { targetType: 'claim' as const, actor: 'local-user', note: '', evidenceSnapshotHash: 'x' };
