@@ -358,6 +358,25 @@ export async function buildPlan(options: BuildPlanOptions): Promise<CompilePlan>
         });
       }
     }
+    // 来源删除后，已应用到本页的人工裁决不能因重建而静默丢失。
+    // 原路径和行号仍用于审计，文字明确提示文件已不可现场复核。
+    const pageTextBeforeAppend = await readIfExists(join(wikiDir, `${pageKey}.md`), wikiDir);
+    const currentAccepted = new Set(extractions.flatMap(({ member }) =>
+      acceptedForSource(member.path).map((claim) => claim.claimKey)));
+    const missingAccepted = decisions.accepted.filter((accepted) =>
+      !currentAccepted.has(accepted.claimKey) && !scannedPaths.has(accepted.sourcePath) &&
+      // 来源映射删除后，已应用到本页的人工裁决是唯一可靠的页面归属证据。
+      pageTextBeforeAppend?.includes(`${accepted.text}（来源：\`${accepted.sourcePath}:${accepted.startLine}\` · 已接受）`));
+    for (const claim of missingAccepted) {
+      appended.push(`- ${claim.text}（来源：\`${claim.sourcePath}:${claim.startLine}\` · 已接受 · 来源已移除）\n`);
+      appendedClaims.push({
+        text: claim.text, sourcePath: claim.sourcePath,
+        startLine: claim.startLine, endLine: claim.endLine,
+      });
+    }
+    if (missingAccepted.length > 0) {
+      warnings.push(`${pageKey} 保留了来源已移除的人工接受结论；对应原文已无法现场复核。`);
+    }
     if (appended.length > 0) nextByKey.entries = `${nextByKey.entries ?? ''}${appended.join('')}`;
 
     const claims = [
