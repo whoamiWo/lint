@@ -69,6 +69,15 @@ describe('候选主张归一化', () => {
     expect(result.dropped[0]?.reason).toBe('QUOTE_NOT_FOUND');
   });
 
+  it('拒绝标准化后为空的证据引用（S7.162）', () => {
+    const result = normalizeClaims({
+      claims: [claim({ text: '原文没有这条结论。', evidence: [{ sourcePath: 'a.md', startLine: 2, endLine: 2, quote: ' ' }] })],
+      sourcePath: 'a.md', sourceContent: content, provenance,
+    });
+    expect(result.claims).toEqual([]);
+    expect(result.dropped[0]?.reason).toBe('QUOTE_NOT_FOUND');
+  });
+
   it('拒绝路径逃逸', () => {
     const result = normalizeClaims({
       claims: [claim({ evidence: [{ sourcePath: '../a.md', startLine: 1, endLine: 1, quote: 'x' }] })],

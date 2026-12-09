@@ -17,6 +17,8 @@ function validRelativePath(path: string): boolean {
  * 模型也常把跨行引用写成一行。比较的是「读起来的文字」，不是原始字节。
  */
 function quoteExists(content: string, quote: string, startLine: number, endLine: number): boolean {
+  // 空串是任意字符串的子串；空白引用没有提供可核验的证据。
+  if (normalizeForComparison(quote).length === 0) return false;
   const lines = splitLines(content);
   if (startLine < 1 || endLine < startLine || endLine > lines.length) return false;
   const excerpt = lines.slice(startLine - 1, endLine).join('\n');
