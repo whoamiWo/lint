@@ -49,6 +49,25 @@ const HELP = `LintWiki - 本地优先的 Markdown Wiki 编译器
 --root 缺省为当前目录；该目录应包含 .lintwiki/config.json。
 `;
 
+/**
+ * 把错误渲染成面向用户的文字。
+ *
+ * serve 与其余命令共用一份：双击启动的普通用户拿到的提示，
+ * 不会因为走的是不同分支就少一行。
+ * 配置路径从 details 取：它来自本机文件系统，是给本机用户看的。
+ */
+export function formatError(error: unknown): string {
+  if (!(error instanceof LintWikiError)) {
+    return `${error instanceof Error ? error.message : '未知错误'}\n`;
+  }
+  const lines = [error.message, `提示：${ERROR_HINTS[error.code]}`];
+  const configPath = error.details?.['configPath'];
+  if (typeof configPath === 'string' && configPath.length > 0) {
+    lines.push(`配置文件：${configPath}`);
+  }
+  return `${lines.join('\n')}\n`;
+}
+
 /** 同步命令：帮助与版本。 */
 export function run(argv: readonly string[], io: CliIO): number {
   const [command] = argv;
@@ -89,6 +108,11 @@ export async function runAsync(argv: readonly string[], io: CliIO, cwd = process
     return 2;
   }
 
+  const reportError = (error: unknown): number => {
+    io.err(formatError(error));
+    return 2;
+  };
+
   if (command === 'serve') {
     const portRaw = values.get('--port');
     let port: number | undefined;
@@ -111,19 +135,9 @@ export async function runAsync(argv: readonly string[], io: CliIO, cwd = process
         out: io.out,
       });
     } catch (error) {
-      io.err(`${error instanceof Error ? error.message : '启动失败'}\n`);
-      return 2;
+      return reportError(error);
     }
   }
-
-  const reportError = (error: unknown): number => {
-    if (error instanceof LintWikiError) {
-      io.err(`${error.message}\n提示：${ERROR_HINTS[error.code]}\n`);
-      return 2;
-    }
-    io.err(`${error instanceof Error ? error.message : '未知错误'}\n`);
-    return 2;
-  };
 
   if (command === 'doctor') {
     try {

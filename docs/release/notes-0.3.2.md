@@ -14,7 +14,7 @@
 最终 SHA256：
 
 ```text
-f92fea2a86e8a3ad6cfdd8c35b171c24abb4473598f11a7a2050c44806e3bffd
+e9daae50f55bf6347dd0b12d5d0ff0a64dff00d9a35a9185b49f26c4dd04588a
 ```
 
 也可使用同目录 `.sha256` 文件核对：
