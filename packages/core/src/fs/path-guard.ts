@@ -38,7 +38,7 @@ export function isRealPathWithin(parent: string, child: string, platform: NodeJS
       return undefined;
     }
   };
-  const realParent = real(parent);
+  const realParent = nearestRealPath(parent, real);
   if (realParent === undefined) return false;
   const realChild = nearestRealPath(child, real);
   if (realChild === undefined) return false;

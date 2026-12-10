@@ -46,3 +46,20 @@ describe('符号链接边界（S7.44）', () => {
     expect(isRealPathWithin(wiki, join(wiki, 'new.md'))).toBe(true);
   });
 });
+
+describe('wiki 目录本身还不存在时（S7.185）', () => {
+  it('首次导入的新页面仍然放行', () => {
+    const root = tempRoot();
+    // 全新工作区：wiki/ 还没被创建，preview 就要判断 page 路径是否越界。
+    const wiki = join(root, 'wiki');
+    expect(isRealPathWithin(wiki, join(wiki, 'topics', 'a.md'))).toBe(true);
+  });
+
+  it('parent 不存在时也不能被 .. 或兄弟前缀骗过', () => {
+    const root = tempRoot();
+    const wiki = join(root, 'wiki');
+    mkdirSync(join(root, 'wiki-evil'), { recursive: true });
+    expect(isRealPathWithin(wiki, join(wiki, '..', 'outside', 'a.md'))).toBe(false);
+    expect(isRealPathWithin(wiki, join(root, 'wiki-evil', 'a.md'))).toBe(false);
+  });
+});
