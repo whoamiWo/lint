@@ -1,6 +1,6 @@
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { parseConfig, type LintWikiConfig } from '@lintwiki/core';
+import { parseConfigText, type LintWikiConfig } from '@lintwiki/core';
 import type { StorePort } from '@lintwiki/core/ports/store';
 
 export interface ScanCommandOptions {
@@ -21,7 +21,7 @@ export async function loadConfigFromWorkspace(cwd: string): Promise<LintWikiConf
     }
     throw error;
   }
-  return parseConfig(JSON.parse(raw) as unknown);
+  return parseConfigText(raw, path);
 }
 
 /** 只读命令：扫描并建立索引，不写任何 Wiki 页面。 */

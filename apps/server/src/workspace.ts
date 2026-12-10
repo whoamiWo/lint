@@ -1,7 +1,7 @@
 import { existsSync } from 'node:fs';
 import { mkdir, readFile, stat, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
-import { configSchema, isRealPathWithin, isWithinPath, LintWikiError, parseConfig, type LintWikiConfig } from '@lintwiki/core';
+import { configSchema, isRealPathWithin, isWithinPath, LintWikiError, parseConfig, parseConfigText, type LintWikiConfig } from '@lintwiki/core';
 import { SqliteStore } from '@lintwiki/storage';
 
 export interface Workspace {
@@ -28,13 +28,8 @@ async function readConfigFile(path: string): Promise<LintWikiConfig> {
   } catch (error) {
     throw new LintWikiError('CONFIG_INVALID', { detailMessage: '无法读取工作区配置，请检查文件权限。', cause: error });
   }
-  try {
-    return parseConfig(JSON.parse(raw) as unknown);
-  } catch (error) {
-    // 配置是用户可编辑文件：截断/手误必须可读地落到 CONFIG_INVALID，
-    // 不能泄漏 SyntaxError 让整个 Web/CLI 只显示 UNKNOWN 或退出 2。
-    throw new LintWikiError('CONFIG_INVALID', { detailMessage: '配置文件不是合法的 JSON，请修正或恢复 .lintwiki/config.json。', cause: error });
-  }}
+  return parseConfigText(raw, path);
+}
 
 function dirsOf(root: string, config: LintWikiConfig) {
   const dirs = { sourcesDir: resolve(root, config.sources), wikiDir: resolve(root, config.wiki) };

@@ -16,6 +16,31 @@ describe('工作区配置损坏（S7.46）', () => {
     }
   });
 
+  it('字段不合法时说的是字段，不是「JSON 不合法」', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'lintwiki-s746-'));
+    try {
+      await mkdir(join(root, '.lintwiki'), { recursive: true });
+      // 合法 JSON：只是 providers 选了 openai 却没给 model。
+      await writeFile(
+        join(root, '.lintwiki', 'config.json'),
+        JSON.stringify({ sources: 'sources', wiki: 'wiki', providers: { default: 'openai' } }),
+        'utf8',
+      );
+      let caught: unknown;
+      try {
+        await openWorkspace(root);
+      } catch (error) {
+        caught = error;
+      }
+      const error = caught as { code?: string; message?: string };
+      expect(error.code).toBe('CONFIG_INVALID');
+      expect(error.message).toContain('providers.model');
+      expect(error.message).not.toContain('不是合法的 JSON');
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
   it('合法配置正常加载，并重载同一契约', async () => {
     const root = await mkdtemp(join(tmpdir(), 'lintwiki-s746-'));
     const workspace = await openWorkspace(root);
