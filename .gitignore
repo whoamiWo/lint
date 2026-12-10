@@ -14,3 +14,4 @@ Thumbs.db
 .lintwiki/
 .audit/
 .audit-secret-scan.txt
+logs/
