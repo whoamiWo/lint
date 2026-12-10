@@ -29,6 +29,30 @@ describe('独立原子写入不借用恢复事务（S7.169）', () => {
     expect((await store.searchPages('new')).map((page) => page.pageKey)).toEqual(['new']);
     await store.close();
   });
+  it('外层回滚不会吞掉事务外已经报告成功的普通写入', async () => {
+    const store = new SqliteStore({ filename: ':memory:' });
+    let releaseRepair!: () => void;
+    let repairStarted!: () => void;
+    const mayFinish = new Promise<void>((resolve) => { releaseRepair = resolve; });
+    const started = new Promise<void>((resolve) => { repairStarted = resolve; });
+    const repair = store.transaction(async () => {
+      await store.indexPageText('old', 'old.md', 'old');
+      repairStarted();
+      await mayFinish;
+      throw new Error('repair failed');
+    });
+    await started;
+    let writeFinished = false;
+    const write = store.upsertPage({ pageKey: 'new', path: 'new.md', contentHash: 'h', updatedAt: '1' })
+      .then(() => { writeFinished = true; });
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(writeFinished).toBe(false);
+    releaseRepair();
+    await expect(repair).rejects.toThrow('repair failed');
+    await write;
+    expect(await store.getPage('new')).toMatchObject({ pageKey: 'new' });
+    await store.close();
+  });
 });
 
 describe('存储写操作加入外层事务（S7.140）', () => {

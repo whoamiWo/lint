@@ -182,10 +182,14 @@ export class SqliteStore implements StorePort {
     // node:sqlite 的 ExperimentalWarning 在首次 new DatabaseSync 时才发出；
     // 在 storage 构造器兜底，确保 tsx 静态 import 顺序也不会漏掉。
     silenceKnownWarnings();
+    let db: NodeSqliteDatabase | undefined;
     try {
-      this.#db = new NodeSqliteDatabase(options.filename);
+      db = new NodeSqliteDatabase(options.filename);
+      this.#db = db;
       this.#migrateSync();
     } catch (error) {
+      // 构造失败不能让已打开的句柄泄漏；否则 Windows 无法删除损坏索引重试。
+      if (db) db.closeSync();
       if (error instanceof LintWikiError) throw error;
       // 打开/读取损坏索引也遵守 DB_ERROR 契约，不能泄漏裸 sqlite 错误。
       throw new LintWikiError('DB_ERROR', {
@@ -248,6 +252,10 @@ export class SqliteStore implements StorePort {
     return this.#db.transaction(work);
   }
 
+  async #write<T>(work: () => Promise<T>): Promise<T> {
+    return this.#db.write(work);
+  }
+
   async #atomic<T>(work: () => Promise<T>): Promise<T> {
     // inTransaction 是连接级全局状态，不能代表当前异步调用属于该事务。
     // transaction 用 AsyncLocalStorage 识别真实嵌套，并把独立写入排入写队列。
@@ -269,17 +277,19 @@ export class SqliteStore implements StorePort {
   }
 
   async upsertSource(source: SourceSnapshot): Promise<void> {
-    this.#db.runSync(
+    await this.#write(async () => {
+      this.#db.runSync(
       `INSERT INTO sources(path, content_hash, size, mtime_ms, title, page_key)
        VALUES (?, ?, ?, ?, ?, ?)
        ON CONFLICT(path) DO UPDATE SET content_hash=excluded.content_hash, size=excluded.size,
          mtime_ms=excluded.mtime_ms, title=excluded.title, page_key=excluded.page_key`,
       [source.path, source.contentHash, source.size, source.mtimeMs, source.title, source.pageKey],
     );
+    });
   }
 
   async deleteSource(path: string): Promise<void> {
-    this.#db.runSync('DELETE FROM sources WHERE path = ?', [path]);
+    await this.#write(async () => { this.#db.runSync('DELETE FROM sources WHERE path = ?', [path]); });
   }
 
   async getPage(pageKey: string): Promise<PageSnapshot | undefined> {
@@ -288,11 +298,13 @@ export class SqliteStore implements StorePort {
   }
 
   async upsertPage(page: PageSnapshot): Promise<void> {
-    this.#db.runSync(
+    await this.#write(async () => {
+      this.#db.runSync(
       `INSERT INTO pages(page_key, path, content_hash, updated_at) VALUES (?, ?, ?, ?)
        ON CONFLICT(page_key) DO UPDATE SET path=excluded.path, content_hash=excluded.content_hash, updated_at=excluded.updated_at`,
       [page.pageKey, page.path, page.contentHash, page.updatedAt],
     );
+    });
   }
 
   async deletePage(pageKey: string): Promise<void> {
@@ -311,11 +323,13 @@ export class SqliteStore implements StorePort {
   }
 
   async upsertBlock(block: BlockSnapshot): Promise<void> {
-    this.#db.runSync(
+    await this.#write(async () => {
+      this.#db.runSync(
       `INSERT INTO blocks(page_key, block_key, content_hash) VALUES (?, ?, ?)
        ON CONFLICT(page_key, block_key) DO UPDATE SET content_hash=excluded.content_hash`,
       [block.pageKey, block.blockKey, block.contentHash],
     );
+    });
   }
 
   async listBlocks(pageKey: string): Promise<BlockSnapshot[]> {
@@ -338,7 +352,8 @@ export class SqliteStore implements StorePort {
   }
 
   async upsertProvenance(record: BlockProvenanceRecord): Promise<void> {
-    this.#db.runSync(
+    await this.#write(async () => {
+      this.#db.runSync(
       `INSERT INTO block_provenance(page_key, block_key, source_path, provider, model, fallback_from, prompt_version, input_hash,
          input_tokens, output_tokens, estimated_cost_usd, generated_at)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -349,18 +364,29 @@ export class SqliteStore implements StorePort {
       [record.pageKey, record.blockKey, record.sourcePath ?? '', record.provider, record.model, record.fallbackFrom ?? null,
         record.promptVersion, record.inputHash, record.inputTokens, record.outputTokens, record.estimatedCostUsd, record.generatedAt],
     );
+    });
   }
 
   async deleteProvenanceBySource(pageKey: string, blockKey: string, sourcePath: string): Promise<void> {
-    this.#db.runSync('DELETE FROM block_provenance WHERE page_key = ? AND block_key = ? AND source_path = ?', [
+    await this.#write(async () => { this.#db.runSync('DELETE FROM block_provenance WHERE page_key = ? AND block_key = ? AND source_path = ?', [
       pageKey, blockKey, sourcePath,
-    ]);
+    ]); });
   }
 
   async reconcileProvenanceSources(sourcePaths: readonly string[]): Promise<void> {
-    const placeholders = sourcePaths.map(() => '?').join(',');
-    const condition = sourcePaths.length > 0 ? ` AND source_path NOT IN (${placeholders})` : '';
-    this.#db.runSync(`DELETE FROM block_provenance WHERE block_key = 'claims' AND source_path <> ''${condition}`, sourcePaths);
+    await this.#write(async () => {
+      if (sourcePaths.length === 0) {
+        this.#db.runSync(`DELETE FROM block_provenance WHERE block_key = 'claims' AND source_path <> ''`);
+        return;
+      }
+      // SQLite 对单次语句的变量数有上限；临时表不受 NOT IN 参数列表大小限制。
+      this.#db.execSync('CREATE TEMP TABLE IF NOT EXISTS lintwiki_live_sources(source_path TEXT PRIMARY KEY) WITHOUT ROWID');
+      this.#db.runSync('DELETE FROM temp.lintwiki_live_sources');
+      for (const sourcePath of sourcePaths) this.#db.runSync('INSERT INTO temp.lintwiki_live_sources(source_path) VALUES (?)', [sourcePath]);
+      this.#db.runSync(`DELETE FROM block_provenance WHERE block_key = 'claims' AND source_path <> ''
+        AND source_path NOT IN (SELECT source_path FROM temp.lintwiki_live_sources)`);
+      this.#db.runSync('DELETE FROM temp.lintwiki_live_sources');
+    });
   }
 
   async listProvenance(pageKey: string): Promise<BlockProvenanceRecord[]> {
@@ -446,11 +472,11 @@ export class SqliteStore implements StorePort {
   }
 
   async deleteClaimsBySource(pageKey: string, blockKey: string, sourcePath: string): Promise<void> {
-    this.#db.runSync('DELETE FROM claims WHERE page_key = ? AND block_key = ? AND source_path = ?', [
+    await this.#write(async () => { this.#db.runSync('DELETE FROM claims WHERE page_key = ? AND block_key = ? AND source_path = ?', [
       pageKey,
       blockKey,
       sourcePath,
-    ]);
+    ]); });
   }
 
   async listClaims(pageKey: string): Promise<ClaimRecord[]> {
@@ -506,14 +532,17 @@ export class SqliteStore implements StorePort {
   }
 
   async startRun(run: RunSnapshot): Promise<void> {
-    this.#db.runSync(
+    await this.#write(async () => {
+      this.#db.runSync(
       'INSERT INTO runs(id, mode, started_at, finished_at, status, summary) VALUES (?, ?, ?, ?, ?, ?)',
       [run.id, run.mode, run.startedAt, run.finishedAt, run.status, JSON.stringify(run.summary)],
     );
+    });
   }
 
   async finishRun(id: string, status: RunStatus, summary: Record<string, unknown>): Promise<void> {
-    const result = this.#db.runSync(
+    await this.#write(async () => {
+      const result = this.#db.runSync(
       'UPDATE runs SET finished_at = ?, status = ?, summary = ? WHERE id = ?',
       [new Date().toISOString(), status, JSON.stringify(summary), id],
     );
@@ -522,6 +551,7 @@ export class SqliteStore implements StorePort {
         detailMessage: '运行记录不存在，无法标记完成。', details: { runId: id },
       });
     }
+    });
   }
 
   async listRuns(limit = 50): Promise<RunSnapshot[]> {
@@ -532,12 +562,14 @@ export class SqliteStore implements StorePort {
   }
 
   async savePlan(plan: PersistedPlan): Promise<void> {
-    this.#db.runSync(
+    await this.#write(async () => {
+      this.#db.runSync(
       `INSERT INTO plans(id, created_at, inputs_hash, status, plan_json) VALUES (?, ?, ?, ?, ?)
        ON CONFLICT(id) DO UPDATE SET created_at=excluded.created_at, inputs_hash=excluded.inputs_hash,
          status=excluded.status, plan_json=excluded.plan_json`,
       [plan.id, plan.createdAt, plan.inputsHash, plan.status, plan.json],
     );
+    });
   }
 
   async getPlan(id: string): Promise<PersistedPlan | undefined> {
@@ -553,12 +585,14 @@ export class SqliteStore implements StorePort {
   }
 
   async updatePlanStatus(id: string, status: PersistedPlan['status']): Promise<void> {
-    this.#db.runSync('UPDATE plans SET status = ? WHERE id = ?', [status, id]);
+    await this.#write(async () => { this.#db.runSync('UPDATE plans SET status = ? WHERE id = ?', [status, id]); });
   }
 
   async claimPlan(id: string): Promise<boolean> {
-    const result = this.#db.runSync("UPDATE plans SET status = 'applying' WHERE id = ? AND status = 'planned'", [id]);
-    return Number(result.changes) === 1;
+    return this.#write(async () => {
+      const result = this.#db.runSync("UPDATE plans SET status = 'applying' WHERE id = ? AND status = 'planned'", [id]);
+      return Number(result.changes) === 1;
+    });
   }
 
   async syncIssues(
@@ -655,7 +689,7 @@ export class SqliteStore implements StorePort {
     fingerprints: readonly string[],
     resolvedAt: string,
   ): Promise<number> {
-    return this.#resolveMissingIssues(pageKey, fingerprints, resolvedAt);
+    return this.#write(async () => this.#resolveMissingIssues(pageKey, fingerprints, resolvedAt));
   }
 
   #resolveMissingIssues(
@@ -703,10 +737,12 @@ export class SqliteStore implements StorePort {
   }
 
   async setIssueStatus(id: string, status: LintIssueStatus): Promise<void> {
-    this.#db.runSync(
+    await this.#write(async () => {
+      this.#db.runSync(
       'UPDATE lint_issues SET status = ?, resolved_at = CASE WHEN ? = \'resolved\' THEN ? ELSE NULL END WHERE id = ?',
       [status, status, new Date().toISOString(), id],
     );
+    });
   }
 
   async close(): Promise<void> {

@@ -116,14 +116,22 @@ describe('SQLite 封装', () => {
     } finally { await db.close(); }
   });
 
-  it('主键冲突时抛错而不是静默覆盖', async () => {
+  it('主键冲突映射为统一的 DB_ERROR', async () => {
     const db = new NodeSqliteDatabase(':memory:');
     try {
       db.execSync('CREATE TABLE t (id TEXT PRIMARY KEY)');
       await db.execute('INSERT INTO t (id) VALUES (?)', ['a']);
-      await expect(db.execute('INSERT INTO t (id) VALUES (?)', ['a'])).rejects.toThrow();
+      await expect(db.execute('INSERT INTO t (id) VALUES (?)', ['a'])).rejects.toMatchObject({ code: 'DB_ERROR' });
     } finally {
       await db.close();
     }
+  });
+
+  it('close 幂等并等待已排队写入完成', async () => {
+    const db = new NodeSqliteDatabase(':memory:');
+    db.execSync('CREATE TABLE t (id TEXT PRIMARY KEY)');
+    const write = db.execute('INSERT INTO t (id) VALUES (?)', ['a']);
+    await Promise.all([db.close(), db.close(), write]);
+    await expect(db.execute('INSERT INTO t (id) VALUES (?)', ['b'])).rejects.toMatchObject({ code: 'DB_ERROR' });
   });
 });

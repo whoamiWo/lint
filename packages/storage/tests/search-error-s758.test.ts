@@ -5,7 +5,7 @@ describe('搜索损坏诊断（S7.58）', () => {
     const store = new SqliteStore({ filename: ':memory:' });
     await store.upsertPage({ pageKey: 'p', path: 'p.md', contentHash: 'h', updatedAt: '1' });
     // StorePort 只暴露公开端口；关闭底层 SQLite 模拟不可读索引。
-    store.close();
+    await store.close();
     await expect(store.searchPages('p')).rejects.toMatchObject({ code: 'DB_ERROR' });
   });
 });
