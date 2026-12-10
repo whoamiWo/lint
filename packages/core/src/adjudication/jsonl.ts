@@ -16,6 +16,15 @@ export function parseAdjudications(content: string): AdjudicationEvent[] {
   return parseAdjudicationsDetailed(content).events;
 }
 
+/** 会影响裁决、计划或 lint 的读取必须拒绝部分损坏的历史。 */
+export function parseAdjudicationsStrict(content: string): AdjudicationEvent[] {
+  const parsed = parseAdjudicationsDetailed(content);
+  if (parsed.invalidLines.length > 0) {
+    throw new Error(`裁决历史第 ${parsed.invalidLines.join('、')} 行损坏，请修复或恢复备份。`);
+  }
+  return parsed.events;
+}
+
 export function parseAdjudicationsDetailed(content: string): { events: AdjudicationEvent[]; invalidLines: number[] } {
   const events: AdjudicationEvent[] = [];
   const invalidLines: number[] = [];

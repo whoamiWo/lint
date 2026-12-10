@@ -13,8 +13,8 @@ import { isRealPathWithin } from '../fs/path-guard.js';
 import { renderEntries, renderPageSkeleton, renderSummary } from '../page/render.js';
 import type { StorePort } from '../ports/store.js';
 import { extractEntries } from '../synth/local-deterministic.js';
-import { readClaimDecisions, renderAcceptedClaim } from '../adjudication/claims.js';
-import { parseAdjudications } from '../adjudication/jsonl.js';
+import { foldClaimDecisions, readClaimDecisions, renderAcceptedClaim } from '../adjudication/claims.js';
+import { parseAdjudicationsDetailed } from '../adjudication/jsonl.js';
 import { estimateCost } from './cost.js';
 import { diffLines } from './diff.js';
 import { classifyBlock, type BlockVerdict } from './three-way.js';
@@ -103,7 +103,11 @@ export async function adjudicationsHash(baseDir: string): Promise<string> {
       });
     }
   }
-  return sha256(JSON.stringify(parseAdjudications(content)));
+  const parsed = parseAdjudicationsDetailed(content);
+  if (parsed.invalidLines.length > 0) {
+    throw new LintWikiError('IO_ERROR', { detailMessage: '裁决历史存在损坏行，请修复或恢复备份后重试。' });
+  }
+  return sha256(JSON.stringify(parsed.events));
 }
 
 function blockVerdict(input: { baselineHash?: string; currentHash?: string; nextHash: string }): BlockVerdict {
@@ -590,7 +594,9 @@ async function readClaimDecisionsSafe(baseDir: string) {
   let content = '';
   try {
     content = await readFile(join(baseDir, '.lintwiki', 'adjudications.jsonl'), 'utf8');
-    return { decisions: readClaimDecisions(content), hash: sha256(JSON.stringify(parseAdjudications(content))) };
+    const parsed = parseAdjudicationsDetailed(content);
+    if (parsed.invalidLines.length > 0) throw new Error(`裁决历史第 ${parsed.invalidLines.join('、')} 行损坏。`);
+    return { decisions: foldClaimDecisions(parsed.events), hash: sha256(JSON.stringify(parsed.events)) };
   } catch (error) {
     if (typeof error === 'object' && error !== null && 'code' in error && error.code === 'ENOENT') {
       return { decisions: readClaimDecisions(content), hash: sha256('[]') };

@@ -146,6 +146,37 @@ describe('链接解析——父级相对路径与百分号编码', () => {
   });
 });
 
+describe('计划页面路径边界', () => {
+  it('拒绝绝对 pagePath，即使 path.join 会把它重新拼回 Wiki 内', async () => {
+    const root = await makeRoot();
+    await writeFile(join(root, 'wiki', 'a.md'), '# A\n');
+    await writeFile(join(root, 'outside.md'), '# 不应读取\n');
+    const store = makeStore(root);
+    const config = parseConfig({ sources: 'sources', wiki: 'wiki' });
+    const planPage: PlanPage = {
+      pageKey: 'a', pagePath: join(root, 'outside.md'), action: 'update',
+      pageHashBefore: null, nextPageText: null, claims: [], sourcePaths: [], blocks: [],
+    };
+
+    await expect(runLintSuite({ config, store, baseDir: root, planPages: [planPage] }))
+      .rejects.toThrow('页面路径指向 Wiki 外');
+  });
+
+  it('拒绝使用 ../ 逃出 Wiki 的 pagePath', async () => {
+    const root = await makeRoot();
+    await writeFile(join(root, 'wiki', 'a.md'), '# A\n');
+    const store = makeStore(root);
+    const config = parseConfig({ sources: 'sources', wiki: 'wiki' });
+    const planPage: PlanPage = {
+      pageKey: 'a', pagePath: '../outside.md', action: 'update',
+      pageHashBefore: null, nextPageText: null, claims: [], sourcePaths: [], blocks: [],
+    };
+
+    await expect(runLintSuite({ config, store, baseDir: root, planPages: [planPage] }))
+      .rejects.toThrow('页面路径指向 Wiki 外');
+  });
+});
+
 describe('带计划运行时，缺少基线不重复报', () => {
   it('plan 已把区块判为 unknown_baseline 时，引擎不再另报一条同义告警', async () => {
     const root = await makeRoot();

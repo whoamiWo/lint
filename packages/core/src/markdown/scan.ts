@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
-import { readFile, readdir, stat } from 'node:fs/promises';
+import { readFile, readdir, realpath, stat } from 'node:fs/promises';
 import { join, relative, sep } from 'node:path';
+import { isWithinPath } from '../fs/path-guard.js';
 
 export interface ScannedFile {
   /** POSIX 分隔符的相对路径。 */
@@ -52,6 +53,7 @@ function isMissingDirectory(error: unknown): boolean {
 export async function scanMarkdown(root: string, options: ScanOptions = {}): Promise<ScannedFile[]> {
   const ignore = options.ignore ?? [];
   const results: ScannedFile[] = [];
+  let realRoot: string | undefined;
 
   async function walk(directory: string): Promise<void> {
     let entries;
@@ -68,13 +70,22 @@ export async function scanMarkdown(root: string, options: ScanOptions = {}): Pro
       const relativePath = toPosix(relative(root, absolute));
       if (isIgnored(relativePath, ignore)) continue;
 
-      if (entry.isDirectory()) {
-        await walk(absolute);
+      let target = absolute;
+      if (entry.isSymbolicLink()) {
+        realRoot ??= await realpath(root);
+        target = await realpath(absolute);
+        if (!isWithinPath(realRoot, target)) {
+          throw new Error(`来源 Markdown 符号链接越界，已拒绝：${relativePath}`);
+        }
+      }
+      const targetStats = entry.isSymbolicLink() ? await stat(target) : undefined;
+      if (entry.isDirectory() || targetStats?.isDirectory()) {
+        await walk(target);
         continue;
       }
-      if (!entry.isFile() || !MARKDOWN_EXTENSION.test(entry.name)) continue;
+      if ((!entry.isFile() && !targetStats?.isFile()) || !MARKDOWN_EXTENSION.test(entry.name)) continue;
 
-      const [buffer, stats] = await Promise.all([readFile(absolute), stat(absolute)]);
+      const [buffer, stats] = await Promise.all([readFile(target), stat(target)]);
       results.push({
         path: relativePath,
         contentHash: sha256(buffer),

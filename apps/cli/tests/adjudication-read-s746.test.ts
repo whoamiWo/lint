@@ -17,4 +17,18 @@ describe('CLI 裁决历史 IO 失败（S7.46）', () => {
       await rm(root, { recursive: true, force: true });
     }
   });
+
+  it('损坏行会阻止 CLI 把不完整历史当成完整历史', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'lintwiki-s746-cli-corrupt-'));
+    try {
+      await mkdir(join(root, '.lintwiki'), { recursive: true });
+      await writeFile(join(root, '.lintwiki', 'adjudications.jsonl'), '{broken\n');
+      let error = '';
+      const code = await runAsync(['claims', 'list', '--json'], { out: () => {}, err: (text) => { error += text; } }, root);
+      expect(code).toBe(2);
+      expect(error).toContain('第 1 行');
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
 });

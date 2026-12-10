@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { parseAdjudications } from '@lintwiki/core/adjudication/jsonl';
+import { parseAdjudicationsDetailed } from '@lintwiki/core/adjudication/jsonl';
 import { applyConflictDecision, foldClaimDecisions, isClaimRejected } from '@lintwiki/core/adjudication/claims';
 import { appendAdjudicationToFile } from '@lintwiki/core/adjudication/append';
 import type { ClaimPayload } from '@lintwiki/core/adjudication/types';
@@ -32,8 +32,15 @@ function adjudicationPath(root: string): string {
 
 async function readDecisions(root: string) {
   try {
-    return parseAdjudications(await readFile(adjudicationPath(root), 'utf8'));
+    const parsed = parseAdjudicationsDetailed(await readFile(adjudicationPath(root), 'utf8'));
+    if (parsed.invalidLines.length > 0) {
+      throw new LintWikiError('DB_ERROR', {
+        detailMessage: `裁决历史第 ${parsed.invalidLines.join('、')} 行损坏；为避免丢失已有裁决，本次操作已停止。`,
+      });
+    }
+    return parsed.events;
   } catch (error) {
+    if (error instanceof LintWikiError) throw error;
     if (typeof error === 'object' && error !== null && 'code' in error && error.code === 'ENOENT') return [];
     throw new LintWikiError('DB_ERROR', {
       detailMessage: '无法读取裁决历史，请检查 .lintwiki/adjudications.jsonl 的类型与权限。',

@@ -70,6 +70,17 @@ describe('配置 schema', () => {
     ).toBe(true);
   });
 
+  it('远端密钥 provider 拒绝非 loopback 的明文 HTTP 地址，但允许本机 HTTP', () => {
+    for (const provider of ['openai', 'anthropic'] as const) {
+      const providers = { default: provider, model: 'm' };
+      expect(configSchema.safeParse({ sources: 's', wiki: 'w', providers: { ...providers, baseUrl: 'http://api.example.com' } }).success).toBe(false);
+      expect(configSchema.safeParse({ sources: 's', wiki: 'w', providers: { ...providers, baseUrl: 'https://api.example.com' } }).success).toBe(true);
+      expect(configSchema.safeParse({ sources: 's', wiki: 'w', providers: { ...providers, baseUrl: 'http://127.0.0.1:11434' } }).success).toBe(true);
+      expect(configSchema.safeParse({ sources: 's', wiki: 'w', providers: { ...providers, baseUrl: 'http://localhost:11434' } }).success).toBe(true);
+      expect(configSchema.safeParse({ sources: 's', wiki: 'w', providers: { ...providers, baseUrl: 'http://[::1]:11434' } }).success).toBe(true);
+    }
+  });
+
   it('显式映射表拒绝绝对路径与目录逃逸', () => {
     const base = { sources: 's', wiki: 'w', pageMapping: { strategy: 'explicit' as const } };
     expect(

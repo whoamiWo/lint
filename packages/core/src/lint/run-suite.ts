@@ -1,7 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import type { LintWikiConfig } from '../config/schema.js';
-import { isIssueSuppressed, parseAdjudications } from '../adjudication/jsonl.js';
+import { isIssueSuppressed, parseAdjudicationsStrict } from '../adjudication/jsonl.js';
 import { makeIssue, runLintOnPage, type LintIssueDraft } from './engine.js';
 import { parseBlocks } from '../markdown/block.js';
 import { scanMarkdown } from '../markdown/scan.js';
@@ -11,7 +11,7 @@ import type { PlanPage } from '../plan/types.js';
 import type { NewLintIssue, StorePort } from '../ports/store.js';
 import { assertUniquePageKeys, pageKeyFromMarkdownPath } from '../mapping/wiki-files.js';
 import { LintWikiError } from '../errors/codes.js';
-import { isRealPathWithin } from '../fs/path-guard.js';
+import { isRealPathWithin, isWithinPath } from '../fs/path-guard.js';
 
 export interface RunLintSuiteOptions {
   config: LintWikiConfig;
@@ -50,7 +50,7 @@ function planConflictDrafts(page: PlanPage | undefined, pageText: string): LintI
 
 async function readAdjudications(baseDir: string) {
   try {
-    return parseAdjudications(await readFile(join(baseDir, '.lintwiki', 'adjudications.jsonl'), 'utf8'));
+    return parseAdjudicationsStrict(await readFile(join(baseDir, '.lintwiki', 'adjudications.jsonl'), 'utf8'));
   } catch (error) {
     if (typeof error === 'object' && error !== null && 'code' in error && error.code === 'ENOENT') return [];
     throw new LintWikiError('DB_ERROR', {
@@ -87,8 +87,8 @@ export async function runLintSuite(options: RunLintSuiteOptions): Promise<LintSu
 
   for (const pageKey of scopeKeys) {
     const pagePath = options.planPages?.find((page) => page.pageKey === pageKey)?.pagePath ?? pathByPageKey.get(pageKey) ?? `${pageKey}.md`;
-    const targetPath = join(wikiDir, pagePath);
-    if (!isRealPathWithin(wikiDir, targetPath)) {
+    const targetPath = resolve(wikiDir, pagePath);
+    if (!isWithinPath(wikiDir, targetPath) || !isRealPathWithin(wikiDir, targetPath)) {
       throw new LintWikiError('CONFIG_INVALID', { detailMessage: '页面路径指向 Wiki 外。', details: { path: pagePath } });
     }
     const text = await readFile(targetPath, 'utf8');

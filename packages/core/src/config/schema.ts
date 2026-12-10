@@ -21,6 +21,19 @@ const relativePagePath = z
 
 const providerSchema = z.enum(['local-deterministic', 'openai', 'anthropic', 'ollama']);
 
+function isLoopbackHostname(hostname: string): boolean {
+  const normalized = hostname.replace(/^\[|\]$/g, '').toLowerCase();
+  return normalized === 'localhost' || normalized.endsWith('.localhost')
+    || normalized === '::1' || normalized === '0:0:0:0:0:0:0:1'
+    || /^127(?:\.\d{1,3}){3}$/.test(normalized);
+}
+
+/** 携带密钥的 provider 只允许 HTTPS 或本机回环地址上的 HTTP。 */
+function isInsecureRemoteBaseUrl(value: string): boolean {
+  const url = new URL(value);
+  return url.protocol === 'http:' && !isLoopbackHostname(url.hostname);
+}
+
 export const pageMappingSchema = z
   .object({
     strategy: z.enum(['frontmatter', 'directory', 'explicit']).default('frontmatter'),
@@ -28,7 +41,7 @@ export const pageMappingSchema = z
     explicit: z.record(z.string(), relativePagePath).default({}),
   })
   .strict()
-  .default({});
+  .default({ strategy: 'frontmatter', frontmatterKey: 'wiki_page', explicit: {} });
 
 export const providersSchema = z
   .object({
@@ -38,6 +51,13 @@ export const providersSchema = z
   })
   .strict()
   .superRefine((value, ctx) => {
+    if ((value.default === 'openai' || value.default === 'anthropic') && value.baseUrl && isInsecureRemoteBaseUrl(value.baseUrl)) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['baseUrl'],
+        message: 'OpenAI/Anthropic 的 HTTP baseUrl 只能使用 loopback 地址，其他地址必须使用 HTTPS',
+      });
+    }
     const needsModel = value.default !== 'local-deterministic';
     if (needsModel && !value.model) {
       ctx.addIssue({
