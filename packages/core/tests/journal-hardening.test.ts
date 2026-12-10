@@ -6,7 +6,7 @@ import { createJournal, journalPath, loadJournal, markCompleted, markFailed, rem
 
 const roots: string[] = [];
 async function root(): Promise<string> { const value = await mkdtemp(join(tmpdir(), 'lintwiki-journal-hardening-')); roots.push(value); return value; }
-afterEach(async () => { await Promise.all(roots.splice(0).map((value) => rm(value, { recursive: true, force: true }))); });
+afterEach(async () => { await Promise.all(roots.splice(0).map((value) => rm(value, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }))); });
 
 describe('恢复目录与状态转换防护', () => {
   it('recovery 是外部链接时创建、读取、删除全部拒绝', async () => {

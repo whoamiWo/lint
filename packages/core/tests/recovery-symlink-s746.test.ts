@@ -15,8 +15,8 @@ describe('恢复清理的链接边界（S7.46）', () => {
       expect(await cleanupTempFiles(root)).toBe(0);
       expect(await readFile(join(outside, 'note.md.lintwiki-tmp-test'), 'utf8')).toBe('do not delete');
     } finally {
-      await rm(root, { recursive: true, force: true });
-      await rm(outside, { recursive: true, force: true });
+      await rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
+      await rm(outside, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
     }
   });
 });

@@ -30,7 +30,7 @@ describe('持久化路径记录（S7.76/S7.118）', () => {
     const reopened = new SqliteStore({ filename });
     await expect(reopened.getPage('p')).rejects.toMatchObject({ code: 'DB_ERROR' });
     reopened.close();
-    await rm(root, { recursive: true, force: true });
+    await rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
   });
 
   it('损坏索引不能返回非法来源大小', async () => {
@@ -46,7 +46,7 @@ describe('持久化路径记录（S7.76/S7.118）', () => {
       const reopened = new SqliteStore({ filename });
       await expect(reopened.listSources()).rejects.toMatchObject({ code: 'DB_ERROR' });
       await reopened.close();
-    } finally { await rm(root, { recursive: true, force: true }); }
+    } finally { await rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }); }
   });
 
   it('损坏索引不能返回非法 provenance token', async () => {

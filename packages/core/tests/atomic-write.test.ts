@@ -17,7 +17,7 @@ describe('受控目录原子写入', () => {
         .rejects.toMatchObject({ code: 'CONFIG_INVALID' });
       await expect(readFile(join(outside, 'page.md'), 'utf8')).rejects.toMatchObject({ code: 'ENOENT' });
     } finally {
-      await rm(root, { recursive: true, force: true });
+      await rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
     }
   });
 
@@ -27,7 +27,7 @@ describe('受控目录原子写入', () => {
       await writeFileWithinRoot(root, join(root, 'page.md'), '页面内容');
       expect(await readFile(join(root, 'page.md'), 'utf8')).toBe('页面内容');
     } finally {
-      await rm(root, { recursive: true, force: true });
+      await rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
     }
   });
 });

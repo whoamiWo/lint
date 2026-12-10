@@ -32,6 +32,6 @@ it('repairIndex 单页区块更新失败保留旧页面索引', async () => {
     expect((await base.listBlocks('a'))[0]?.contentHash).toBe('old-block');
   } finally {
     await base.close();
-    await rm(root, { recursive: true, force: true });
+    await rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
   }
 });

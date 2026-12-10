@@ -8,7 +8,7 @@ import { renderAcceptedClaim } from '../src/adjudication/claims';
 import { sha256 } from '../src/markdown/scan';
 
 const roots: string[] = [];
-afterEach(async () => { await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true }))); });
+afterEach(async () => { await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }))); });
 
 it('多行已接受来源在删索引重建后保留原键和原文', async () => {
   const { root, rows, store } = await fixture();

@@ -30,7 +30,7 @@ describe('归一化 pageKey 冲突（S7.89）', () => {
       await writeFile(join(root, 'wiki', 'a.MD'), '# upper\n');
       const config = parseConfig({ sources: 'sources', wiki: 'wiki' });
       await expect(repairIndex({ config, store, baseDir: root })).rejects.toThrow('对应多个文件');
-    } finally { await store.close(); await rm(root, { recursive: true, force: true }); }
+    } finally { await store.close(); await rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }); }
   });
 
   it('buildPlan 在编译前拒绝 pageKey 冲突', async () => {
@@ -43,7 +43,7 @@ describe('归一化 pageKey 冲突（S7.89）', () => {
     try {
       const config = parseConfig({ sources: 'sources', wiki: 'wiki' });
       await expect(buildPlan({ config, store, baseDir: root })).rejects.toThrow('对应多个文件');
-    } finally { await store.close(); await rm(root, { recursive: true, force: true }); }
+    } finally { await store.close(); await rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }); }
   });
 
   it('buildPlan 拒绝来源符号链接越界', async () => {
@@ -61,7 +61,7 @@ describe('归一化 pageKey 冲突（S7.89）', () => {
       await symlink(join(outside, 'secret.md'), join(root, 'sources', 'leak.md'), 'file');
       await expect(buildPlan({ config: parseConfig({ sources: 'sources', wiki: 'wiki' }), store, baseDir: root }))
         .rejects.toMatchObject({ code: 'CONFIG_INVALID' });
-    } finally { await store.close(); await rm(root, { recursive: true, force: true }); await rm(outside, { recursive: true, force: true }); }
+    } finally { await store.close(); await rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }); await rm(outside, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }); }
   });
 
   it('repairIndex 拒绝 Wiki 符号链接文件读取站外内容', async () => {
@@ -79,7 +79,7 @@ describe('归一化 pageKey 冲突（S7.89）', () => {
       await symlink(join(outside, 'secret.md'), join(root, 'wiki', 'leak.md'), 'file');
       await expect(repairIndex({ config: parseConfig({ sources: 'sources', wiki: 'wiki' }), store, baseDir: root }))
         .rejects.toMatchObject({ code: 'CONFIG_INVALID' });
-    } finally { await store.close(); await rm(root, { recursive: true, force: true }); await rm(outside, { recursive: true, force: true }); }
+    } finally { await store.close(); await rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }); await rm(outside, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }); }
   });
 
   it('runLintSuite 拒绝 Wiki 符号链接越界', async () => {
@@ -96,7 +96,7 @@ describe('归一化 pageKey 冲突（S7.89）', () => {
       await symlink(join(outside, 'secret.md'), join(root, 'wiki', 'leak.md'), 'file');
       await expect(runLintSuite({ config: parseConfig({ sources: 'sources', wiki: 'wiki' }), store, baseDir: root }))
         .rejects.toMatchObject({ code: 'CONFIG_INVALID' });
-    } finally { await store.close(); await rm(root, { recursive: true, force: true }); await rm(outside, { recursive: true, force: true }); }
+    } finally { await store.close(); await rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }); await rm(outside, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }); }
   });
 
   it('重建索引清除已删除来源对应的孤立候选结论', async () => {
@@ -113,7 +113,7 @@ describe('归一化 pageKey 冲突（S7.89）', () => {
       }], { replace: true });
       await repairIndex({ config: parseConfig({ sources: 'sources', wiki: 'wiki' }), store, baseDir: root });
       expect(await store.listAllClaims()).toEqual([]);
-    } finally { await store.close(); await rm(root, { recursive: true, force: true }); }
+    } finally { await store.close(); await rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }); }
   });
 
   it('runLintSuite 在修改问题状态前拒绝 pageKey 冲突', async () => {
@@ -130,6 +130,6 @@ describe('归一化 pageKey 冲突（S7.89）', () => {
       const config = parseConfig({ sources: 'sources', wiki: 'wiki' });
       await expect(runLintSuite({ config, store, baseDir: root })).rejects.toThrow('对应多个文件');
       expect(await store.listIssues()).toEqual([]);
-    } finally { await store.close(); await rm(root, { recursive: true, force: true }); }
+    } finally { await store.close(); await rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }); }
   });
 });

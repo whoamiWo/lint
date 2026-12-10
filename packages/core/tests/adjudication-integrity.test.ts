@@ -18,7 +18,7 @@ describe('裁决历史完整性', () => {
       const store = { listIssues: async () => [], reconcilePageIssues: async () => ({ created: 0, reopened: 0, resolved: 0 }) };
       await expect(runLintSuite({ config: parseConfig({ sources: 'sources', wiki: 'wiki' }), store: store as never, baseDir: root })).rejects.toMatchObject({ code: 'DB_ERROR' });
     } finally {
-      await rm(root, { recursive: true, force: true });
+      await rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
     }
   });
 });

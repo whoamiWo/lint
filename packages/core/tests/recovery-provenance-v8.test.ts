@@ -28,7 +28,7 @@ describe('来源追踪重建（S7.161）', () => {
       expect((await store.listProvenance('p')).map((row) => row.sourcePath)).toEqual(['b.md']);
     } finally {
       await store.close();
-      await rm(root, { recursive: true, force: true });
+      await rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
     }
   });
 });

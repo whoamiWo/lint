@@ -6,7 +6,7 @@ import { reclaimStaleLock } from '../src/adjudication/append';
 
 const directories: string[] = [];
 afterEach(async () => {
-  await Promise.all(directories.splice(0).map((path) => rm(path, { recursive: true, force: true })));
+  await Promise.all(directories.splice(0).map((path) => rm(path, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 })));
 });
 
 describe('裁决锁陈旧接管', () => {

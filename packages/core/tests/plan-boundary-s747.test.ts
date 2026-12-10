@@ -8,7 +8,7 @@ import { applyPlan } from '@lintwiki/core/apply/apply-plan';
 import { SqliteStore } from '@lintwiki/storage/store';
 
 const roots: string[] = [];
-afterEach(async () => { await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true }))); });
+afterEach(async () => { await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }))); });
 
 describe('S7.47 应用前安全边界', () => {
   it('计划 pagePath 被篡改时拒绝且零写入', async () => {

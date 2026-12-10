@@ -15,7 +15,7 @@ async function tempDir(): Promise<string> {
   return path;
 }
 afterEach(async () => {
-  await Promise.all(directories.splice(0).map((path) => rm(path, { recursive: true, force: true })));
+  await Promise.all(directories.splice(0).map((path) => rm(path, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 })));
 });
 
 function source(title: string, item: string, target = 'topics/related'): string {

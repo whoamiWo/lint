@@ -24,7 +24,7 @@ describe('裁决日志读取失败（S7.46）', () => {
         await workspace.close();
       }
     } finally {
-      await rm(root, { recursive: true, force: true });
+      await rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
     }
   });
 });

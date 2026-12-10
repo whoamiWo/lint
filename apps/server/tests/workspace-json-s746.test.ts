@@ -12,7 +12,7 @@ describe('工作区配置损坏（S7.46）', () => {
       await writeFile(join(root, '.lintwiki', 'config.json'), '{', 'utf8');
       await expect(openWorkspace(root)).rejects.toMatchObject({ code: 'CONFIG_INVALID' });
     } finally {
-      await rm(root, { recursive: true, force: true });
+      await rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
     }
   });
 
@@ -37,7 +37,7 @@ describe('工作区配置损坏（S7.46）', () => {
       expect(error.message).toContain('providers.model');
       expect(error.message).not.toContain('不是合法的 JSON');
     } finally {
-      await rm(root, { recursive: true, force: true });
+      await rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
     }
   });
 
@@ -50,7 +50,7 @@ describe('工作区配置损坏（S7.46）', () => {
       expect(workspace.needsInit).toBe(false);
     } finally {
       await workspace.close();
-      await rm(root, { recursive: true, force: true });
+      await rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
     }
   });
 });

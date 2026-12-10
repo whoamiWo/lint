@@ -23,7 +23,7 @@ describe('安全外部打开', () => {
       expect(resolveOpenTarget(workspace, 'page', 'missing').ok).toBe(false);
       await workspace.close();
     } finally {
-      await rm(root, { recursive: true, force: true });
+      await rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
     }
   });
 
@@ -89,7 +89,7 @@ describe('open 安全边界', () => {
         await workspace.close();
       }
     } finally {
-      await rm(root, { recursive: true, force: true });
+      await rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
     }
   });
 
@@ -114,7 +114,7 @@ describe('open 安全边界', () => {
         await workspace.close();
       }
     } finally {
-      await rm(root, { recursive: true, force: true });
+      await rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
     }
   });
 });

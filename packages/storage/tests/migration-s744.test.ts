@@ -8,7 +8,7 @@ import { MIGRATIONS } from '../src/schema';
 
 const directories: string[] = [];
 afterEach(async () => {
-  await Promise.all(directories.splice(0).map((path) => rm(path, { recursive: true, force: true }).catch(() => undefined)));
+  await Promise.all(directories.splice(0).map((path) => rm(path, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }).catch(() => undefined)));
 });
 
 describe('迁移失败的可读性（S7.44）', () => {

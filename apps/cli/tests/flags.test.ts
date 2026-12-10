@@ -29,7 +29,7 @@ async function workspace(): Promise<string> {
   return root;
 }
 afterEach(async () => {
-  await Promise.all(directories.splice(0).map((path) => rm(path, { recursive: true, force: true })));
+  await Promise.all(directories.splice(0).map((path) => rm(path, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 })));
 });
 
 describe('CLI 取值标志校验', () => {

@@ -9,7 +9,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 
 const dirs: string[] = [];
 afterEach(async () => {
-  await Promise.all(dirs.splice(0).map((path) => rm(path, { recursive: true, force: true }).catch(() => undefined)));
+  await Promise.all(dirs.splice(0).map((path) => rm(path, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }).catch(() => undefined)));
 });
 
 async function root(withConfig = false): Promise<string> {

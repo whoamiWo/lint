@@ -8,7 +8,7 @@ import { SqliteStore } from '@lintwiki/storage/store';
 
 describe('Lint 裁决历史边界（S7.48）', () => {
   let root = '';
-  afterEach(async () => { if (root) await rm(root, { recursive: true, force: true }); });
+  afterEach(async () => { if (root) await rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }); });
   it('不可读的裁决日志不能把驳回/冲突状态静默重置', async () => {
     root = await mkdtemp(join(tmpdir(), 'lintwiki-s748-'));
     await mkdir(join(root, '.lintwiki', 'adjudications.jsonl'), { recursive: true });

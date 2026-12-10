@@ -9,7 +9,7 @@ import { DatabaseSync } from 'node:sqlite';
 
 const directories: string[] = [];
 afterEach(async () => {
-  await Promise.all(directories.splice(0).map((path) => rm(path, { recursive: true, force: true }).catch(() => undefined)));
+  await Promise.all(directories.splice(0).map((path) => rm(path, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }).catch(() => undefined)));
 });
 
 describe('SQLite migration', () => {

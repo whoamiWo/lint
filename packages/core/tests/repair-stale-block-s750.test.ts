@@ -21,6 +21,6 @@ describe('索引重建收敛（S7.50）', () => {
       expect(await store.listBlocks('a')).toEqual([]);
       expect(await store.listClaims('a')).toEqual([]);
       expect(await store.listProvenance('a')).toEqual([]);
-    } finally { await store.close(); await rm(root, { recursive: true, force: true }); }
+    } finally { await store.close(); await rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }); }
   });
 });

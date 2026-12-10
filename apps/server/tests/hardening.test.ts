@@ -10,7 +10,7 @@ describe('本地服务加固', () => {
   const directories: string[] = [];
   afterEach(async () => {
     await Promise.all(servers.splice(0).map((server) => server.close()));
-    await Promise.all(directories.splice(0).map((dir) => rm(dir, { recursive: true, force: true })));
+    await Promise.all(directories.splice(0).map((dir) => rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 })));
   });
 
   async function boot(token = 'secret') {

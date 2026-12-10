@@ -30,6 +30,6 @@ describe('旧索引升级（S7.47）', () => {
         await store.indexPageText('topics/a', 'topics/a.md', '# 知识\n\n缓存');
         expect((await store.searchPages(buildMatchQuery('知识')!, 10)).map((page) => page.pageKey)).toEqual(['topics/a']);
       } finally { await store.close(); }
-    } finally { await rm(root, { recursive: true, force: true }); }
+    } finally { await rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }); }
   });
 });

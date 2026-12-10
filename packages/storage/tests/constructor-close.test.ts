@@ -16,7 +16,7 @@ describe('初始化失败资源释放', () => {
       expect(() => new SqliteStore({ filename })).toThrow();
       await expect(rm(filename, { force: true })).resolves.toBeUndefined();
     } finally {
-      await rm(root, { recursive: true, force: true });
+      await rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
     }
   });
 });

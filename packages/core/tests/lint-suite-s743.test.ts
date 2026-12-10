@@ -19,7 +19,7 @@ afterEach(async () => {
   await Promise.all(stores.splice(0).map((store) => store.close().catch(() => undefined)));
   await Promise.all(
     directories.splice(0).map((path) =>
-      rm(path, { recursive: true, force: true }).catch(() => undefined),
+      rm(path, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }).catch(() => undefined),
     ),
   );
 });

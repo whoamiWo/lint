@@ -9,7 +9,7 @@ const roots: string[] = [];
 const workspaces: Array<{ close: () => Promise<void> }> = [];
 afterEach(async () => {
   await Promise.all(workspaces.splice(0).map((workspace) => workspace.close()));
-  await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true })));
+  await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 })));
 });
 
 describe('外部打开的真实路径（S7.142）', () => {

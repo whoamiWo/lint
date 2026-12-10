@@ -10,7 +10,7 @@ function tempRoot(): string {
   roots.push(root);
   return root;
 }
-afterEach(() => { while (roots.length > 0) rmSync(roots.pop()!, { recursive: true, force: true }); });
+afterEach(() => { while (roots.length > 0) rmSync(roots.pop()!, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }); });
 
 describe('符号链接边界（S7.44）', () => {
   it('wiki 里的符号链接指向工作区外时拒绝', () => {

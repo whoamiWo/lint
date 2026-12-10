@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 const roots: string[] = [];
-afterEach(async () => { await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true }))); });
+afterEach(async () => { await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }))); });
 describe('锁释放原子所有权', () => {
   it('陈旧接管已经移走自己的锁时，不删除新持有者的锁', async () => {
     const root = await mkdtemp(join(tmpdir(), 'lintwiki-lock-aba-'));

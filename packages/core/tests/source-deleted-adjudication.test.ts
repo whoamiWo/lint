@@ -45,7 +45,7 @@ describe('删除来源后的人工裁决（S7.165）', () => {
       expect((await store.listAllClaims()).some((claim) => claim.text === 'Accepted a.md')).toBe(true);
     } finally {
       await store.close();
-      await rm(root, { recursive: true, force: true });
+      await rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
     }
   });
 });

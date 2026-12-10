@@ -14,7 +14,7 @@ describe('CLI 裁决历史 IO 失败（S7.46）', () => {
       expect(code).toBe(2);
       expect(error).toContain('裁决历史');
     } finally {
-      await rm(root, { recursive: true, force: true });
+      await rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
     }
   });
 
@@ -28,7 +28,7 @@ describe('CLI 裁决历史 IO 失败（S7.46）', () => {
       expect(code).toBe(2);
       expect(error).toContain('第 1 行');
     } finally {
-      await rm(root, { recursive: true, force: true });
+      await rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
     }
   });
 });

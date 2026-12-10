@@ -14,5 +14,5 @@ it('journal beforeHash 只允许空值或字符串', async () => {
       files: [{ path: 'a.md', beforeHash: 42, afterHash: 'H', writeStatus: 'written' }],
     }));
     expect(await readJournal(root, 'r')).toMatchObject({ kind: 'corrupt' });
-  } finally { await rm(root, { recursive: true, force: true }); }
+  } finally { await rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }); }
 });

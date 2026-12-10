@@ -9,7 +9,7 @@ const roots: string[] = [];
 const workspaces: Array<{ close: () => Promise<void> }> = [];
 afterEach(async () => {
   await Promise.all(workspaces.splice(0).map((ws) => ws.close()));
-  await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true })));
+  await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 })));
 });
 
   it('issue 状态更新失败时裁决不落盘，重试不会被 mute 规则拦截', async () => {

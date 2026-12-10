@@ -12,7 +12,7 @@ describe('恢复 journal 完整性（S7.49）', () => {
       await createJournal(root, { runId: 'a', planId: 'p', startedAt: 'now', files: [] });
       await writeFile(journalPath(root, 'a'), '{', 'utf8');
       await expect(markFailed(root, 'a', 'x')).rejects.toMatchObject({ code: 'DB_ERROR' });
-    } finally { await rm(root, { recursive: true, force: true }); }
+    } finally { await rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }); }
   });
   it('文件名与内容 runId 不匹配时报告损坏', async () => {
     const root = await mkdtemp(join(tmpdir(), 'lintwiki-s749-'));
@@ -20,6 +20,6 @@ describe('恢复 journal 完整性（S7.49）', () => {
       await createJournal(root, { runId: 'a', planId: 'p', startedAt: 'now', files: [] });
       await writeFile(journalPath(root, 'a'), JSON.stringify({ runId: 'b', planId: 'p', status: 'completed', startedAt: 'now', updatedAt: 'now', files: [] }), 'utf8');
       expect((await inspectRecovery(root, { runId: 'a' })).status).toBe('corrupt-journal');
-    } finally { await rm(root, { recursive: true, force: true }); }
+    } finally { await rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }); }
   });
 });
