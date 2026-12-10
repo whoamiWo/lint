@@ -55,4 +55,20 @@
 - PageDetail 增加「打开来源目录」与「在来源目录中查看」，只调用白名单 `target: 'sources'`。
 - 真实 Windows API 验证：`/api/search?q=缓存` 与 `/api/search?q=redis` 均命中；`/api/open sources` 返回真实 sources 路径；路径穿越被拒绝。
 - 修复真实 HTTP query 参数被 pathname 剥离的 bug，并增加真实 server 回归测试。
-- 验证：**156 模块 / 583 依赖，0 违规，57 文件 / 321 测试全绿**；Web build 与绿色包自检通过。
+- 验证：**156 模块 / 583 依赖，0 违规，167 文件 / 793 测试全绿**；Web build 与绿色包自检通过。
+- 修正慢测试：`issue-adjudication-order.test.ts` 原本写一个新鲜锁后白等 10 秒超时（实测 30 秒）。
+  改为模拟崩溃残留 5 分钟的锁，走真实的陈旧锁接管路径，耗时降到 162ms，
+  并且验证的是产品实际能力（崩溃后能继续裁决）而不是"必然超时"。
+
+## 重要过程记录
+
+本轮一度用 `write` 整体覆盖了 `packages/core/src/adjudication/append.ts`，
+丢掉了已有的 token 身份锁、`reclaimStaleLock` 原子接管、同 ID 幂等、末尾换行自愈等能力。
+被 `adjudication-lock.test.ts`、`jsonl-lock-aba.test.ts` 等既有测试立即拦住，
+已用 `git checkout` 恢复。教训：修改既有模块前必须先读现有实现与测试，
+不能假设它只是我上一轮写的样子。
+
+## 测试基线修正
+
+此前多轮报告中出现的「57 文件 / 321 测试」是 `grep` 截断读到的不完整摘要行。
+真实基线一直是 **167 文件 / 793 测试**。后续报告以 `vitest run` 末尾汇总为准。

@@ -96,7 +96,7 @@
 
 ## 8. 想确认程序本身是否正常
 
-双击 `自检.cmd`，或执行：
+双击 `SelfCheck.cmd`，或执行：
 
 ```bash
 node.exe lintwiki.mjs serve --self-check --root LintWiki-Workspace

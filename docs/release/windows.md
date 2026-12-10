@@ -22,7 +22,7 @@
    - `.lintwiki/config.json`：工作区配置
    - `sources/`：放入你的 Markdown 来源
    - `wiki/`：生成的 Wiki（Obsidian 可直接打开）
-4. 浏览器自动打开，地址形如 `http://127.0.0.1:7420/?token=<一次性口令>`。
+4. 浏览器自动打开本地界面。界面会从启动地址读取口令、立即清除地址栏中的口令，之后通过 `Authorization: Bearer` 请求数据接口；查询参数口令不会被当作接口凭据。
 
 如果浏览器没有自动打开，复制窗口里打印的地址手动访问。
 
@@ -42,11 +42,12 @@
 
 | 值 | 含义 |
 |---|---|
-| `directory`（默认） | 按来源目录结构自动推导页面路径，无需任何前置设置 |
+| `directory` | 按来源目录结构自动推导页面路径，无需任何前置设置 |
 | `frontmatter` | 读来源文件里的 `wiki_page:` 字段；**没有该字段的文件不会被生成** |
 | `explicit` | 在配置的 `explicit` 映射表里逐条指定；**没有列出的文件不会被生成** |
 
-首次导入建议用 `directory`：它不需要你在每个 Markdown 里补字段，走完向导就能得到页面。
+代码中的默认策略是 `frontmatter`；上面的最小示例显式选择了 `directory`。
+首次导入建议也用 `directory`：它不需要你在每个 Markdown 里补字段，走完向导就能得到页面。
 选了 `frontmatter` 却没写 `wiki_page:` 时，预览会把这些来源列在「未映射」里。
 
 默认生成方式是 `local-deterministic`：不联网、不需要 API key、无费用。
@@ -91,6 +92,7 @@ pnpm cli search <关键词> --json --root <工作区>
 - 必须提供对应 provider 的密钥：`OPENAI_API_KEY` / `ANTHROPIC_API_KEY`（Ollama 不需要）。
 - 密钥只从环境变量读取，不写进 `config.json`，不会出现在输出、日志、SQLite 或 JSONL 中。
 - 远端调用只在日志里显示用量与估算成本，不记录密钥。
+- OpenAI / Anthropic 携带密钥时，非 loopback 地址必须使用 HTTPS；`http://127.0.0.1`、`http://localhost` 和 `http://[::1]` 等本机地址可用于本地代理。
 - 远端失败会自动回退到本地生成，并在结果里标注回退来源。
 - 没有密钥时请保持 `local-deterministic`。
 - 远端抽取必须显式授权：`extract --allow-remote`；未授权时请求数为 0。
@@ -115,11 +117,13 @@ corepack pnpm release:zip      # 生成 dist-release/*.zip 与 SHA256
 
 ### 从 0.1 / schema v3 系列升级
 
-旧工作区的 `index.sqlite` 会在首次启动时自动迁移到当前 schema v6：
+旧工作区的 `index.sqlite` 会在首次启动时自动迁移到当前 schema v8：
 
 - v4：新增 `block_provenance`、`claims`；
 - v5：为候选结论补充结构化主题、关系和对象字段；
-- v6：新增中文逐字搜索所需的 FTS 索引。
+- v6：新增中文逐字搜索所需的 FTS 索引；
+- v7：为区块来源记录增加可空回退来源字段；
+- v8：为候选结论来源记录增加 `source_path` 并纳入主键。
 
 `adjudications.jsonl`、`sources/`、`wiki/` 不受影响，无需手工操作。
 
