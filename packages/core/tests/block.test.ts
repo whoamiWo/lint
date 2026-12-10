@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { parseBlocks, replaceBlockContent } from '@lintwiki/core/markdown/block';
+import { LintWikiError } from '@lintwiki/core/errors/codes';
 
 const start = (key: string) => `<!-- wiki:auto:start key=${key} -->`;
 const end = (key: string) => `<!-- wiki:auto:end key=${key} -->`;
@@ -145,6 +146,28 @@ describe('Markdown 自动区块契约', () => {
   it('缺少 key 时报告 MISSING_KEY', () => {
     const result = parseBlocks('<!-- wiki:auto:start -->\nx\n<!-- wiki:auto:end -->');
     expect(result.errors.map((error) => error.code)).toContain('MISSING_KEY');
+  });
+
+  it('只有结束标记缺 key 时不算作区块，并定位到该行', () => {
+    const raw = `${start('entries')}\n- 一条\n<!-- wiki:auto:end -->\n`;
+    const result = parseBlocks(raw);
+    // 区块不计入 blocks 是安全的：写入层看到 errors 会拒绝，不会把残缺区块当正常新区块。
+    expect(result.blocks).toEqual([]);
+    expect(result.errors).toHaveLength(1);
+    expect(result.errors[0]).toMatchObject({ code: 'MISSING_KEY', line: 3 });
+  });
+
+  it('结束标记缺 key 时拒绝替换，文件不会被改写', () => {
+    const raw = `${start('entries')}\n- 一条\n<!-- wiki:auto:end -->\n`;
+    let caught: LintWikiError | undefined;
+    try {
+      replaceBlockContent(raw, 'entries', '- 覆盖\n');
+    } catch (error) {
+      caught = error as LintWikiError;
+    }
+    // 没抛错时 caught 为 undefined，下面的断言会失败，不会静默通过。
+    expect(caught?.code).toBe('BLOCK_MALFORMED');
+    expect((caught?.details as { blockKey?: string } | undefined)?.blockKey).toBe('entries');
   });
 
   it('未闭合区块报告 UNCLOSED', () => {

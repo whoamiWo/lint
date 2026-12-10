@@ -34,5 +34,8 @@
 - `apps/server/src/workspace.ts:38` 用同一个 `CONFIG_INVALID` 同时接住「JSON 语法错」
   与「schema 校验失败」，用户写错字段名时会看到「配置文件不是合法的 JSON」，
   而文件其实是合法 JSON。应区分两者并回显 zod 的字段路径。
-- 自动区块的结束标记必须带与开始标记相同的 `key`，只写 `<!-- wiki:auto:end -->` 时
-  该区块被算作 0 个，不会报 `AUTO_BLOCK_MALFORMED`。是否属于有意的宽松解析待确认。
+- ~~自动区块的结束标记必须带与开始标记相同的 `key`，只写 `<!-- wiki:auto:end -->` 时
+  该区块被算作 0 个，不会报 `AUTO_BLOCK_MALFORMED`。~~
+  撤回，此条不成立：探针读错了字段名（`ParseBlocksResult` 是 `errors`，写成了 `issues`），
+  导致每行都打印 0。真实行为是 `MISSING_KEY` + 行号，`replaceBlockContent` 抬
+  `BLOCK_MALFORMED` 拒绝写入。详见 `docs/plans/s7-172-plan.md`。
