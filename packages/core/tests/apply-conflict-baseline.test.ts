@@ -137,4 +137,33 @@ describe('冲突页的基线不被 apply 静默覆盖（S7.182）', () => {
     expect(after.map((claim) => claim.claimKey).sort()).toEqual(before.map((claim) => claim.claimKey).sort());
     await ws.store.close();
   });
+
+  it('冲突页手改新增的自动区块不留下 blocks/provenance 记录', async () => {
+    const ws = await setup();
+    const first = await buildPlan({ config: ws.config, store: ws.store, baseDir: ws.root });
+    await applyPlan({ config: ws.config, store: ws.store, planId: first.id, baseDir: ws.root });
+
+    const pagePath = join(ws.wiki, 'topics', 'cache.md');
+    const page = await readFile(pagePath, 'utf8');
+    await writeFile(
+      pagePath,
+      page
+        .replace('使用本地缓存。', '使用本地缓存（我手改的）。')
+        .replace(
+          '<!-- wiki:auto:end key=entries -->',
+          '<!-- wiki:auto:end key=entries -->\n\n<!-- wiki:auto:start key=fake -->\n手改新增的一块\n<!-- wiki:auto:end key=fake -->',
+        ),
+    );
+    await writeFile(join(ws.sources, 'cache.md'), note.replace('使用本地缓存。', '使用本地缓存（来源改了）。'));
+
+    const plan = await buildPlan({ config: ws.config, store: ws.store, baseDir: ws.root });
+    expect(plan.pages[0]?.action).toBe('conflict');
+    await applyPlan({ config: ws.config, store: ws.store, planId: plan.id, baseDir: ws.root });
+
+    const blocks = await ws.store.listBlocks('topics/cache');
+    expect(blocks.map((block) => block.blockKey)).not.toContain('fake');
+    const provenance = await ws.store.listProvenance('topics/cache');
+    expect(provenance.map((record) => record.blockKey)).not.toContain('fake');
+    await ws.store.close();
+  });
 });
