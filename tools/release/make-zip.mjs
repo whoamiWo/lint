@@ -8,10 +8,8 @@ import { join, relative } from 'node:path';
  * 生成发布 ZIP 与 SHA256。
  *
  * 压缩用系统自带能力，不引入第三方包：
- * - Windows：PowerShell Compress-Archive（解压到资源管理器不会出现文件名乱码）；
- * - 其他平台：tar -a（bsdtar 能按扩展名生成 zip）。
- * 自己拼 ZIP 字节也能跑，但中文文件名的 UTF-8 标志位常被解压工具忽略
- * （实测 Info-ZIP 会把 `自检.cmd` 解成 `Þ笵úÇ.cmd`），所以交给系统工具。
+ * - Windows 与其他平台均使用系统 tar.exe / bsdtar，保证中文文件名和路径分隔符可移植；
+ * 请通过 `corepack pnpm release:zip` 调用：它会先构建并验证便携包，避免直接打包陈旧产物。
  */
 
 const root = process.cwd();

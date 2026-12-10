@@ -6,7 +6,7 @@
 
 | 路线 | 方式 | 依赖 |
 |---|---|---|
-| A（首选） | `esbuild` 打成单文件 CJS → 随包携带 `node.exe` → `LintWiki.cmd` 启动 | 无外网（node.exe 来自本机） |
+| A（已采用） | `esbuild` 打成单文件 ESM → 随包携带 `node.exe` → `LintWiki.cmd` 启动 | 无外网（node.exe 来自本机） |
 | B | `@yao-pkg/pkg` 生成单 exe | 需下载预编译 base binary |
 | C | Node SEA（`--experimental-sea-config` + `postject` 注入） | 需安装 postject |
 
@@ -21,4 +21,4 @@
 
 ## 实测结果
 
-见本目录 `RESULT.md`（运行 `node scripts/build-portable.mjs` 后生成）。
+见本目录 `RESULT.md`。当前在仓库根目录运行 `node tools/spike-package/build-portable.mjs` 生成绿色包并执行自检；该脚本不会重写 `RESULT.md`，其中记录的是 S2 当时的实测结果。
