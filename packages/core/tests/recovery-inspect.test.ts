@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach } from 'vitest';
@@ -10,6 +11,8 @@ import { DEFAULT_CONFIG } from '@lintwiki/core/config/schema';
 import { SqliteStore } from '@lintwiki/storage';
 
 const directories: string[] = [];
+function hash(value: string): string { return createHash('sha256').update(value).digest('hex'); }
+const hashes = { A: hash('A'), B: hash('B'), AFTER: hash('AFTER'), H_OLD: hash('H_OLD'), H_NEW: hash('H_NEW'), OLD: hash('OLD'), H: hash('H') };
 async function tempDir(): Promise<string> {
   const path = await mkdtemp(join(tmpdir(), 'lintwiki-inspect-'));
   directories.push(path);
@@ -74,8 +77,8 @@ describe('journal 并发更新（S7.151）', () => {
     await createJournal(root, {
       runId: 'concurrent', planId: 'plan-1', startedAt: new Date().toISOString(),
       files: [
-        { path: 'a.md', beforeHash: null, afterHash: 'a' },
-        { path: 'b.md', beforeHash: null, afterHash: 'b' },
+        { path: 'a.md', beforeHash: null, afterHash: hashes.A },
+        { path: 'b.md', beforeHash: null, afterHash: hashes.B },
       ],
     });
     await Promise.all([
@@ -93,7 +96,7 @@ describe('进行中恢复的并发保护（S7.150）', () => {
       const root = await setupWorkspace({});
       await createJournal(root, {
         runId: `live-${status}`, planId: 'plan-1', startedAt: new Date().toISOString(),
-        files: [{ path: 'a.md', beforeHash: null, afterHash: 'after' }],
+        files: [{ path: 'a.md', beforeHash: null, afterHash: hashes.AFTER }],
       });
       if (status === 'indexed') await markIndexed(root, 'live-indexed');
       const report = await inspectRecovery(root, { runId: `live-${status}`, hashOf: () => null });
@@ -110,15 +113,15 @@ describe('恢复检查 inspectRecovery', () => {
       runId: 'r1',
       planId: 'p1',
       startedAt: '2026-01-01T00:00:00.000Z',
-      files: [{ path: 'a.md', beforeHash: 'old', afterHash: 'H_NEW' }],
+      files: [{ path: 'a.md', beforeHash: hashes.H_OLD, afterHash: hashes.H_NEW }],
     });
     await markFailed(root, 'r1', '索引失败');
 
-    const report = await inspectRecovery(root, { runId: 'r1', hashOf: () => 'H_NEW' });
+    const report = await inspectRecovery(root, { runId: 'r1', hashOf: () => hashes.H_NEW });
     expect(report.status).toBe('recoverable');
     expect(report.files[0]).toMatchObject({
       path: 'a.md',
-      currentHash: 'H_NEW',
+      currentHash: hashes.H_NEW,
       state: 'after',
       action: 'rebuild-index',
     });
@@ -130,11 +133,11 @@ describe('恢复检查 inspectRecovery', () => {
       runId: 'r2',
       planId: 'p2',
       startedAt: '2026-01-01T00:00:00.000Z',
-      files: [{ path: 'a.md', beforeHash: 'H_OLD', afterHash: 'H_NEW' }],
+      files: [{ path: 'a.md', beforeHash: hashes.H_OLD, afterHash: hashes.H_NEW }],
     });
     await markFailed(root, 'r2', '写入前失败');
 
-    const report = await inspectRecovery(root, { runId: 'r2', hashOf: () => 'H_OLD' });
+    const report = await inspectRecovery(root, { runId: 'r2', hashOf: () => hashes.H_OLD });
     expect(report.status).toBe('not_applied');
     expect(report.files[0]?.action).toBe('await-preview');
   });
@@ -145,7 +148,7 @@ describe('恢复检查 inspectRecovery', () => {
       runId: 'r3',
       planId: 'p3',
       startedAt: '2026-01-01T00:00:00.000Z',
-      files: [{ path: 'a.md', beforeHash: 'H_OLD', afterHash: 'H_NEW' }],
+      files: [{ path: 'a.md', beforeHash: hashes.H_OLD, afterHash: hashes.H_NEW }],
     });
     await markFailed(root, 'r3', '写入后人工改动');
 
@@ -159,7 +162,7 @@ describe('恢复检查 inspectRecovery', () => {
     const root = await setupWorkspace({});
     await createJournal(root, {
       runId: 'create-before', planId: 'p', startedAt: '1',
-      files: [{ path: 'new.md', beforeHash: null, afterHash: 'H_NEW' }],
+      files: [{ path: 'new.md', beforeHash: null, afterHash: hashes.H_NEW }],
     });
     await markFailed(root, 'create-before', 'rename 前中断');
     const report = await inspectRecovery(root, { runId: 'create-before', hashOf: () => null });
@@ -174,7 +177,7 @@ describe('恢复检查 inspectRecovery', () => {
       runId: 'r4',
       planId: 'p4',
       startedAt: '2026-01-01T00:00:00.000Z',
-      files: [{ path: 'gone.md', beforeHash: 'H_OLD', afterHash: 'H_NEW' }],
+      files: [{ path: 'gone.md', beforeHash: hashes.H_OLD, afterHash: hashes.H_NEW }],
     });
     await markFailed(root, 'r4', '文件缺失');
 
@@ -193,11 +196,11 @@ describe('恢复检查 inspectRecovery', () => {
       runId: 'r5',
       planId: 'p5',
       startedAt: '2026-01-01T00:00:00.000Z',
-      files: [{ path: 'a.md', beforeHash: null, afterHash: 'H_NEW' }],
+      files: [{ path: 'a.md', beforeHash: hashes.OLD, afterHash: hashes.H_NEW }],
     });
     await markFailed(root, 'r5', '中断');
 
-    const report = await inspectRecovery(root, { runId: 'r5', hashOf: () => 'H_NEW' });
+    const report = await inspectRecovery(root, { runId: 'r5', hashOf: () => hashes.H_NEW });
     expect(report.tempFiles.length).toBeGreaterThan(0);
     expect(report.status).toBe('recoverable');
   });
@@ -213,12 +216,12 @@ describe('恢复检查 inspectRecovery', () => {
     const root = await setupWorkspace({});
     await createJournal(root, {
       runId: 'r6', planId: 'p6', startedAt: '2026-01-01T00:00:00.000Z',
-      files: [{ path: 'a.md', beforeHash: null, afterHash: 'H' }],
+      files: [{ path: 'a.md', beforeHash: hashes.OLD, afterHash: hashes.H }],
     });
     const { markCompleted } = await import('@lintwiki/core/recovery/journal');
     await markCompleted(root, 'r6');
 
-    const report = await inspectRecovery(root, { runId: 'r6', hashOf: () => 'H' });
+    const report = await inspectRecovery(root, { runId: 'r6', hashOf: () => hashes.H });
     expect(report.status).toBe('completed');
     expect(report.files).toEqual([]);
   });
@@ -227,10 +230,10 @@ describe('恢复检查 inspectRecovery', () => {
     const root = await setupWorkspace({});
     await createJournal(root, {
       runId: 'r7', planId: 'p7', startedAt: '2026-01-01T00:00:00.000Z',
-      files: [{ path: '../outside.md', beforeHash: null, afterHash: 'H' }],
+      files: [{ path: '../outside.md', beforeHash: hashes.OLD, afterHash: hashes.H }],
     });
 
-    const report = await inspectRecovery(root, { runId: 'r7', hashOf: () => 'H' });
+    const report = await inspectRecovery(root, { runId: 'r7', hashOf: () => hashes.H });
     expect(report.status).toBe('corrupt-journal');
     expect(report.blockers.join(' ')).toContain('损坏');
   });

@@ -1,4 +1,4 @@
-import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { mkdir, readFile } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import type { LintWikiConfig } from '../config/schema.js';
@@ -8,6 +8,7 @@ import { parseFrontmatter } from '../markdown/frontmatter.js';
 import { isIgnored, scanMarkdown, sha256 } from '../markdown/scan.js';
 import { resolvePageKey } from '../mapping/page-key.js';
 import { isRealPathWithin } from '../fs/path-guard.js';
+import { writeFileWithinRoot } from '../fs/atomic-write.js';
 import { renderEntries, renderPageSkeleton, renderSummary } from '../page/render.js';
 import type { SourceSnapshot, StorePort } from '../ports/store.js';
 import { extractEntries } from '../synth/local-deterministic.js';
@@ -46,18 +47,8 @@ export interface ApplySliceResult {
 }
 
 /** 同目录临时文件 + rename，保证写到一半失败不会留下截断文件。 */
-async function writeFileAtomic(target: string, content: string): Promise<void> {
-  await mkdir(dirname(target), { recursive: true });
-  const temporary = `${target}.lintwiki-tmp-${randomUUID()}`;
-  try {
-    await writeFile(temporary, content, 'utf8');
-    await rename(temporary, target);
-  } catch (error) {
-    await rm(temporary, { force: true });
-    throw error instanceof LintWikiError
-      ? error
-      : new LintWikiError('IO_ERROR', { cause: error, details: { path: target } });
-  }
+async function writeFileAtomic(wikiDir: string, target: string, content: string): Promise<void> {
+  await writeFileWithinRoot(wikiDir, target, content);
 }
 
 function blockContentFor(
@@ -243,7 +234,7 @@ export async function applySlice(options: ApplySliceOptions): Promise<ApplySlice
           }
           continue;
         }
-        await writeFileAtomic(pageAbsolute, nextContent);
+        await writeFileAtomic(wikiDir, pageAbsolute, nextContent);
         result.writtenFiles.push(pageRelative);
         if (current !== undefined) result.updatedPages.push(pageKey);
       }

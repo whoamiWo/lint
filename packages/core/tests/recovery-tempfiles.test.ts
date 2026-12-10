@@ -1,3 +1,6 @@
+import { createHash } from 'node:crypto';
+
+const H_NEW = createHash('sha256').update('H_NEW').digest('hex');
 import { afterEach, describe, expect, it } from 'vitest';
 import { existsSync } from 'node:fs';
 import { mkdir, mkdtemp, readdir, rm, symlink, writeFile } from 'node:fs/promises';
@@ -36,11 +39,11 @@ describe('残留临时文件', () => {
       runId: 'r-temp',
       planId: 'p',
       startedAt: '2026-01-01T00:00:00.000Z',
-      files: [{ path: 'a.md', beforeHash: null, afterHash: 'H_NEW' }],
+      files: [{ path: 'a.md', beforeHash: null, afterHash: H_NEW }],
     });
     await markFailed(root, 'r-temp', '中断');
 
-    const report = await inspectRecovery(root, { runId: 'r-temp', hashOf: () => 'H_NEW' });
+    const report = await inspectRecovery(root, { runId: 'r-temp', hashOf: () => H_NEW });
     // 文件本身处于安全状态：应当可恢复，同时把临时文件如实报出来。
     expect(report.status).toBe('recoverable');
     expect(report.tempFiles).toHaveLength(1);

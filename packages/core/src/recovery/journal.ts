@@ -1,8 +1,25 @@
-import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rm, stat } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
-import { isWithinPath } from '../fs/path-guard.js';
-import { randomUUID } from 'node:crypto';
+import { isRealPathWithin, isWithinPath } from '../fs/path-guard.js';
+import { writeFileWithinRoot } from '../fs/atomic-write.js';
 import { LintWikiError } from '../errors/codes.js';
+
+const journalCreationQueues = new Map<string, Promise<unknown>>();
+
+/** 创建目录与接管同一 runId 的更新队列，避免首次写入和标记完成交叉。 */
+async function withJournalLock<T>(root: string, runId: string, operation: () => Promise<T>): Promise<T> {
+  const key = journalPath(root, runId);
+  const previous = journalCreationQueues.get(key) ?? Promise.resolve();
+  const updated = previous.then(operation);
+  const queued = updated.catch(() => undefined);
+  journalCreationQueues.set(key, queued);
+  void queued.then(() => {
+    if (journalCreationQueues.get(key) === queued) journalCreationQueues.delete(key);
+  });
+  return updated;
+}
+
+const SHA256_HEX = /^[a-f0-9]{64}$/;
 
 export type JournalStatus = 'writing' | 'indexed' | 'completed' | 'failed_recoverable' | 'recovered';
 export type FileWriteStatus = 'pending' | 'written' | 'failed';
@@ -36,6 +53,12 @@ function recoveryDir(root: string): string {
   return join(root, '.lintwiki', 'recovery');
 }
 
+function assertRecoveryPath(root: string, target: string): void {
+  if (!isWithinPath(join(root, '.lintwiki'), target)) {
+    throw new LintWikiError('CONFIG_INVALID', { details: { path: target, reason: '恢复路径越出工作区。' } });
+  }
+}
+
 export function journalPath(root: string, runId: string): string {
   // runId 来自 URL 段/CLI 参数，直接拼文件名会被 '..%2F..%2F..%2Fconfig'
   // 之类的输入穿越到 .lintwiki/recovery 之外，读写任意 *.json。
@@ -45,13 +68,28 @@ export function journalPath(root: string, runId: string): string {
       details: { runId, reason: 'runId 只能是字母、数字、下划线、点和短横线。' },
     });
   }
-  return join(recoveryDir(root), `run-${runId}.json`);
+  const target = join(recoveryDir(root), `run-${runId}.json`);
+  return target;
 }
 
-async function writeJsonAtomic(target: string, value: unknown): Promise<void> {
-  const temporary = `${target}.tmp-${randomUUID()}`;
-  await writeFile(temporary, `${JSON.stringify(value, null, 2)}\n`, 'utf8');
-  await rename(temporary, target);
+async function assertSafeRecoveryDirectory(root: string): Promise<void> {
+  const directory = recoveryDir(root);
+  try {
+    if (!(await stat(directory)).isDirectory() || !isRealPathWithin(join(root, '.lintwiki'), directory)) {
+      throw new LintWikiError('CONFIG_INVALID', { details: { path: directory, reason: '恢复目录不存在或是外部链接。' } });
+    }
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return;
+    throw error;
+  }
+}
+
+async function writeJsonAtomic(root: string, target: string, value: unknown): Promise<void> {
+  try {
+    await writeFileWithinRoot(join(root, '.lintwiki'), target, `${JSON.stringify(value, null, 2)}\n`);
+  } catch (error) {
+    throw error instanceof LintWikiError ? error : new LintWikiError('IO_ERROR', { cause: error, details: { path: target } });
+  }
 }
 
 /**
@@ -59,17 +97,30 @@ async function writeJsonAtomic(target: string, value: unknown): Promise<void> {
  * journal 是恢复线索，不是内容真源：Markdown 始终优先。
  */
 export async function createJournal(root: string, input: CreateJournalInput): Promise<RecoveryJournal> {
-  await mkdir(recoveryDir(root), { recursive: true });
-  const journal: RecoveryJournal = {
-    runId: input.runId,
-    planId: input.planId,
-    status: 'writing',
-    startedAt: input.startedAt,
-    updatedAt: input.startedAt,
-    files: input.files.map((file) => ({ ...file, writeStatus: 'pending' as const })),
-  };
-  await writeJsonAtomic(journalPath(root, input.runId), journal);
-  return journal;
+  return withJournalLock(root, input.runId, async () => {
+    const existing = await readJournal(root, input.runId);
+    if (existing.kind !== 'missing') {
+      throw new LintWikiError('DB_ERROR', {
+        detailMessage: '该运行已有恢复记录，请使用新的运行标识重试。',
+        details: { runId: input.runId },
+      });
+    }
+    const directory = join(root, '.lintwiki', 'recovery');
+    await mkdir(directory, { recursive: true });
+    if (!isRealPathWithin(join(root, '.lintwiki'), directory)) {
+      throw new LintWikiError('CONFIG_INVALID', { details: { path: directory, reason: '恢复目录越出工作区。' } });
+    }
+    const journal: RecoveryJournal = {
+      runId: input.runId,
+      planId: input.planId,
+      status: 'writing',
+      startedAt: input.startedAt,
+      updatedAt: input.startedAt,
+      files: input.files.map((file) => ({ ...file, writeStatus: 'pending' as const })),
+    };
+    await writeJsonAtomic(root, journalPath(root, input.runId), journal);
+    return journal;
+  });
 }
 
 export async function loadJournal(root: string, runId: string): Promise<RecoveryJournal | undefined> {
@@ -85,7 +136,7 @@ export async function loadJournal(root: string, runId: string): Promise<Recovery
 }
 
 // 单个 Node 进程内按 journal 串行化 read-modify-write，防止并行写文件时互相覆盖状态。
-const journalUpdates = new Map<string, Promise<unknown>>();
+const journalUpdates = journalCreationQueues;
 
 async function updateJournal(
   root: string,
@@ -99,7 +150,7 @@ async function updateJournal(
     if (!current) throw new Error(`找不到恢复记录：${runId}`);
     const next = mutate({ ...current, files: current.files.map((file) => ({ ...file })) });
     next.updatedAt = new Date().toISOString();
-    await writeJsonAtomic(key, next);
+    await writeJsonAtomic(root, key, next);
     return next;
   });
   const queued = updated.catch(() => undefined);
@@ -128,27 +179,21 @@ export async function markIndexed(root: string, runId: string): Promise<Recovery
 }
 
 export async function markCompleted(root: string, runId: string): Promise<RecoveryJournal> {
-  const current = await loadJournal(root, runId);
-  if (!current) throw new Error(`找不到恢复记录：${runId}`);
-  if (current.status === 'completed') return current;
-  return updateJournal(root, runId, (journal) => ({ ...journal, status: 'completed', error: undefined }));
+  return updateJournal(root, runId, (journal) => {
+    if (journal.status === 'completed') return journal;
+    return { ...journal, status: 'completed', error: undefined };
+  });
 }
 
 export async function markFailed(root: string, runId: string, reason: string): Promise<RecoveryJournal> {
-  const current = await loadJournal(root, runId);
-  if (!current) throw new Error(`找不到恢复记录：${runId}`);
-  if (current.status === 'completed') throw new Error('已完成的记录不能被标记为失败。');
-  return updateJournal(root, runId, (journal) => ({
-    ...journal,
-    status: 'failed_recoverable',
-    error: reason,
-  }));
+  return updateJournal(root, runId, (journal) => {
+    if (journal.status === 'completed') throw new Error('已完成的记录不能被标记为失败。');
+    return { ...journal, status: 'failed_recoverable', error: reason };
+  });
 }
 
 /** 恢复完成后写入，保留原始文件清单以便审计。 */
 export async function markRecovered(root: string, runId: string): Promise<RecoveryJournal> {
-  const current = await loadJournal(root, runId);
-  if (!current) throw new Error(`找不到恢复记录：${runId}`);
   return updateJournal(root, runId, (journal) => ({ ...journal, status: 'recovered', error: undefined }));
 }
 
@@ -169,6 +214,12 @@ export async function readJournal(root: string, runId: string): Promise<JournalR
   const target = journalPath(root, runId);
   let raw: string;
   try {
+    assertRecoveryPath(root, target);
+    await assertSafeRecoveryDirectory(root);
+  } catch (error) {
+    if (error instanceof LintWikiError) throw error;
+  }
+  try {
     raw = await readFile(target, 'utf8');
   } catch (error) {
     if (typeof error === 'object' && error !== null && 'code' in error && error.code === 'ENOENT') {
@@ -183,9 +234,11 @@ export async function readJournal(root: string, runId: string): Promise<JournalR
       typeof value.startedAt !== 'string' || !Number.isFinite(Date.parse(value.startedAt)) ||
       typeof value.updatedAt !== 'string' || !Number.isFinite(Date.parse(value.updatedAt)) ||
       !Array.isArray(value.files) || value.files.some((file) => !file || typeof file.path !== 'string' ||
+        file.path.length === 0 ||
         !isWithinPath(join(root, 'wiki'), resolve(root, 'wiki', file.path)) ||
-        (file.beforeHash !== undefined && file.beforeHash !== null && typeof file.beforeHash !== 'string') ||
-        typeof file.afterHash !== 'string' || !['pending', 'written', 'failed'].includes(file.writeStatus))) {
+        (file.beforeHash !== null && (typeof file.beforeHash !== 'string' || !SHA256_HEX.test(file.beforeHash))) ||
+        typeof file.afterHash !== 'string' || !SHA256_HEX.test(file.afterHash) || !['pending', 'written', 'failed'].includes(file.writeStatus) ||
+        (file.beforeHash === null && !['pending', 'written'].includes(file.writeStatus)))) {
       return { kind: 'corrupt', reason: 'journal 缺少必要字段或文件记录格式错误' };
     }
     return { kind: 'ok', journal: value as RecoveryJournal };
@@ -225,5 +278,6 @@ export async function listJournalFiles(root: string): Promise<RecoveryJournal[]>
 }
 
 export async function removeJournal(root: string, runId: string): Promise<void> {
+  await assertSafeRecoveryDirectory(root);
   await rm(journalPath(root, runId), { force: true });
 }

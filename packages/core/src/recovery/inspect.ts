@@ -1,5 +1,5 @@
 import { existsSync } from 'node:fs';
-import { readFile, readdir } from 'node:fs/promises';
+import { readFile, readdir, stat } from 'node:fs/promises';
 import { join, normalize, resolve } from 'node:path';
 import { readJournal } from './journal.js';
 import { isRealPathWithin } from '../fs/path-guard.js';
@@ -44,8 +44,11 @@ export interface InspectRecoveryOptions {
 async function defaultHash(wikiDir: string, relativePath: string): Promise<string | null> {
   const target = resolve(wikiDir, relativePath);
   if (!isRealPathWithin(wikiDir, target) || !existsSync(target)) return null;
+  const info = await stat(target);
+  if (!info.isFile()) return null;
   const { sha256 } = await import('../markdown/scan.js');
-  return sha256(await readFile(target));
+  try { return sha256(await readFile(target)); }
+  catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null; throw error; }
 }
 
 export async function inspectRecovery(root: string, options: InspectRecoveryOptions): Promise<RecoveryReport> {
@@ -82,12 +85,14 @@ export async function inspectRecovery(root: string, options: InspectRecoveryOpti
     };
   }
   if (journal.status === 'completed' || journal.status === 'recovered') {
-    return { runId: journal.runId, planId: journal.planId, status: 'completed', files: [], tempFiles: [], blockers: [] };
+    const tempFiles = await findTempFiles(root, wikiDir);
+    return { runId: journal.runId, planId: journal.planId, status: 'completed', files: [], tempFiles, blockers: [] };
   }
   if (journal.status === 'writing' || journal.status === 'indexed') {
+    const tempFiles = await findTempFiles(root, wikiDir);
     return {
       runId: journal.runId, planId: journal.planId, status: 'failed_unsafe',
-      files: [], tempFiles: [],
+      files: [], tempFiles,
       blockers: ['这次运行仍处于进行中状态，不能自动恢复；请等待运行结束。若进程已退出，请先执行 doctor --recover 将其标记为可恢复。'],
     };
   }
@@ -104,7 +109,13 @@ export async function inspectRecovery(root: string, options: InspectRecoveryOpti
       blockers.push(`检测到越界路径：${file.path}`);
       continue;
     }
-    const currentHash = await hashOf(file.path);
+    let currentHash: string | null;
+    try { currentHash = await hashOf(file.path); }
+    catch (error) {
+      files.push({ ...file, currentHash: null, state: 'missing', action: 'manual-intervention' });
+      blockers.push(`无法读取恢复文件 ${file.path}：${error instanceof Error ? error.message : '未知错误'}`);
+      continue;
+    }
     const state: RecoveryFileState = currentHash === null
       ? file.beforeHash === null ? 'before' : 'missing'
       : currentHash === file.afterHash

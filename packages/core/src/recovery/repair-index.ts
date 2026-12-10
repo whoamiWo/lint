@@ -8,7 +8,8 @@ import { splitLines } from '../markdown/lines.js';
 import { parseSourceAnnotation } from '../markdown/source-ref.js';
 import { resolvePageKey } from '../mapping/page-key.js';
 import { assertUniquePageKeys, pageKeyFromMarkdownPath } from '../mapping/wiki-files.js';
-import { isRealPathWithin } from '../fs/path-guard';
+import { isRealPathWithin } from '../fs/path-guard.js';
+import { readClaimDecisions } from '../adjudication/claims.js';
 import { LintWikiError } from '../errors/codes.js';
 import type { StorePort } from '../ports/store.js';
 
@@ -41,6 +42,19 @@ async function repairIndexWithinTransaction(options: {
   const wikiDir = resolve(baseDir, options.config.wiki);
   const scannedSources = await scanMarkdown(sourcesDir, { ignore: options.config.ignore });
   const existingSources = await options.store.listSources();
+  const adjudicationText = await readFile(join(baseDir, '.lintwiki', 'adjudications.jsonl'), 'utf8').catch((error: { code?: string }) => {
+    if (error.code === 'ENOENT') return '';
+    throw error;
+  });
+  const acceptedClaimsByKey = new Map<string, ReturnType<typeof readClaimDecisions>['accepted'][number]>();
+  const decisionsBySource = new Map<string, ReturnType<typeof readClaimDecisions>['accepted']>();
+  for (const claim of readClaimDecisions(adjudicationText).accepted) {
+    const identity = `${claim.sourcePath}\0${claim.startLine}\0${claim.text.replace(/\s*\r?\n\s*/g, ' ')}`;
+    acceptedClaimsByKey.set(`${claim.claimKey.split(':')[0]}\0${identity}`, claim);
+    const candidates = decisionsBySource.get(identity) ?? [];
+    candidates.push(claim);
+    decisionsBySource.set(identity, candidates);
+  }
   const seenSources = new Set<string>();
   let sources = 0;
 
@@ -141,16 +155,23 @@ async function repairIndexWithinTransaction(options: {
           const parsed = parseSourceAnnotation(row);
           if (!parsed) continue;
           const { text, sourcePath, line } = parsed;
-          const claimKey = sha256(`${pageKey}\\0entries\\0${sourcePath}\\0${line}\\0${text}`);
-          const previous = existingClaims.get(claimKey);
+          const foldedText = text.replace(/\s*\r?\n\s*/g, ' ');
+          const accepted = acceptedClaimsByKey.get(`${pageKey}\0${sourcePath}\0${line}\0${foldedText}`);
+          const candidates = decisionsBySource.get(`${sourcePath}\0${line}\0${foldedText}`) ?? [];
+          const legacy = !accepted && candidates.length === 1 ? candidates[0] : undefined;
+          // 多行来源在页面中折叠为一行；裁决载荷保存原文与原始键，必须优先用它恢复。
+          const restoredText = accepted?.text ?? legacy?.text ?? foldedText;
+          const claimKey = accepted?.claimKey ?? legacy?.claimKey ?? sha256(`${pageKey}\\0entries\\0${sourcePath}\\0${line}\\0${foldedText}`);
+          const foldedKey = sha256(`${pageKey}\\0entries\\0${sourcePath}\\0${line}\\0${foldedText}`);
+          const previous = existingClaims.get(claimKey) ?? existingClaims.get(foldedKey);
           claims.push({
             claimKey,
             pageKey,
             blockKey: 'entries',
-            text,
+            text: restoredText,
             sourcePath,
             startLine: line,
-            endLine: line,
+            endLine: accepted?.endLine ?? legacy?.endLine ?? line,
             provider: previous?.provider ?? 'recovered-index',
             sourceHash: previous?.sourceHash ?? '',
             confidence: previous?.confidence ?? null,

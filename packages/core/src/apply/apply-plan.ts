@@ -1,5 +1,5 @@
-import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
-import { dirname, join, resolve } from 'node:path';
+import { readFile } from 'node:fs/promises';
+import { join, resolve } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import type { LintWikiConfig } from '../config/schema.js';
 import { LintWikiError } from '../errors/codes.js';
@@ -12,11 +12,12 @@ import { computeInputsHash, adjudicationsHash } from '../plan/build-plan.js';
 import type { StorePort } from '../ports/store.js';
 import { createJournal, markCompleted, markFailed, markFileWritten } from '../recovery/journal.js';
 import { repairIndex } from '../recovery/repair-index.js';
-import { isRealPathWithin } from '../fs/path-guard.js';
+import { writeFileWithinRoot } from '../fs/atomic-write.js';
+import { isWithinPath, isRealPathWithin } from '../fs/path-guard.js';
 
 function safePagePath(wikiDir: string, page: PlanPage): string {
   const target = join(wikiDir, page.pagePath);
-  if (page.pagePath !== `${page.pageKey}.md` || !isRealPathWithin(wikiDir, target)) {
+  if (page.pagePath !== `${page.pageKey}.md` || !isWithinPath(wikiDir, target) || !isRealPathWithin(wikiDir, target)) {
     throw new LintWikiError('PLAN_STALE', {
       details: { planPage: page.pageKey, reason: '页面路径不是合法、受控的 Wiki 页面路径。' },
     });
@@ -61,18 +62,7 @@ async function readIfExists(path: string): Promise<string | undefined> {
 }
 
 async function writeFileAtomic(wikiDir: string, target: string, content: string): Promise<void> {
-  await mkdir(dirname(target), { recursive: true });
-  if (!isRealPathWithin(wikiDir, dirname(target))) {
-    throw new LintWikiError('CONFIG_INVALID', { details: { path: target, reason: '目标目录越出 Wiki 根目录。' } });
-  }
-  const temporary = `${target}.lintwiki-tmp-${randomUUID()}`;
-  try {
-    await writeFile(temporary, content, 'utf8');
-    await rename(temporary, target);
-  } catch (error) {
-    await rm(temporary, { force: true });
-    throw new LintWikiError('IO_ERROR', { cause: error, details: { path: target } });
-  }
+  await writeFileWithinRoot(wikiDir, target, content);
 }
 
 function pageNeedsWrite(page: PlanPage): boolean {
@@ -148,6 +138,8 @@ async function runApplyPlan(input: RunApplyPlanInput): Promise<ApplyPlanResult> 
   try {
     plan = CompilePlanSchema.parse(JSON.parse(persisted.json) as unknown);
   } catch (error) {
+    // claimPlan 已把状态置为 applying；损坏计划只能回到可重建的待审状态。
+    await store.updatePlanStatus(planId, 'planned');
     throw new LintWikiError('PLAN_STALE', { cause: error, details: { planId, reason: '计划内容无法解析。' } });
   }
 
