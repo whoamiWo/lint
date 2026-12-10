@@ -13,14 +13,52 @@ export interface RequestHandlerOptions {
   webRoot?: string;
 }
 
+/**
+ * 所有响应共用的安全头。
+ *
+ * 服务只监听 127.0.0.1，但页面里渲染的是用户自己导入的 Markdown：
+ * 一个 `<img onerror=...>` 在没有 CSP 时就能拿到页面脚本上下文，
+ * 再以同源身份调写接口。script-src 'self' 让这种注入只能加载站内脚本。
+ * style-src 保留 'unsafe-inline'：React 会写行内 style 属性，去掉会错版。
+ */
+const SECURITY_HEADERS = {
+  'x-content-type-options': 'nosniff',
+  // 启动 URL 带一次性口令；禁止把地址泄露给任何外部来源。
+  'referrer-policy': 'no-referrer',
+  'x-frame-options': 'DENY',
+  'content-security-policy': [
+    "default-src 'self'",
+    "script-src 'self'",
+    "style-src 'self' 'unsafe-inline'",
+    "img-src 'self' data:",
+    "font-src 'self' data:",
+    "connect-src 'self'",
+    "object-src 'none'",
+    "base-uri 'none'",
+    "form-action 'none'",
+    "frame-ancestors 'none'",
+  ].join('; '),
+} as const;
+
+/**
+ * 只认本机主机名。
+ * 服务绑在 127.0.0.1，但攻击者的域名可以解析到 127.0.0.1（DNS rebinding），
+ * 这时浏览器发出的 Host 是攻击者域名——不校验就等于把本机服务交给任意网页。
+ * Host 缺失（HTTP/1.0、单元测试构造的请求）直接放行：它构造不出 rebinding，
+ * 而真实浏览器一定会发 Host。
+ */
+function isLocalHostHeader(host: string | undefined): boolean {
+  if (host === undefined || host === '') return true;
+  const name = host.startsWith('[') ? host.slice(1, host.indexOf(']')) : (host.split(':')[0] ?? '');
+  return name === '127.0.0.1' || name === 'localhost' || name === '::1';
+}
+
 function json(response: import('node:http').ServerResponse, status: number, body: unknown): void {
   if (response.headersSent || response.destroyed) return;
   response.writeHead(status, {
+    ...SECURITY_HEADERS,
     'content-type': 'application/json; charset=utf-8',
     'cache-control': 'no-store',
-    'x-content-type-options': 'nosniff',
-    // 启动 URL 带一次性口令；禁止把地址泄露给任何外部来源。
-    'referrer-policy': 'no-referrer',
   });
   response.end(JSON.stringify(body));
 }
@@ -90,6 +128,16 @@ export function createRequestHandler(options: RequestHandlerOptions) {
       return;
     }
 
+    // rebinding 请求不该有机会试口令，所以在鉴权之前就拒掉。
+    if (!isLocalHostHeader(request.headers.host)) {
+      json(response, 403, {
+        code: 'UNAUTHORIZED',
+        message: '请用本机地址打开界面。',
+        hint: '请从 LintWiki 启动时给出的 127.0.0.1 地址重新打开界面。',
+      });
+      return;
+    }
+
     // 静态壳免 token：浏览器首次访问无法带 header；数据接口仍逐个校验。
     // 静态分支同样必须包在错误边界内：它免 token，任何未处理异常都会带走进程。
     // HEAD 与 GET 同走静态分支（空正文）：探活/缓存工具不该被 401。
@@ -98,10 +146,9 @@ export function createRequestHandler(options: RequestHandlerOptions) {
         const asset = await serveStatic(options.webRoot, url.pathname);
         if (asset) {
           response.writeHead(asset.status, {
+            ...SECURITY_HEADERS,
             'content-type': asset.type,
             'cache-control': 'no-store',
-            'referrer-policy': 'no-referrer',
-            'x-content-type-options': 'nosniff',
           });
           response.end(request.method === 'HEAD' ? undefined : asset.body);
           return;
