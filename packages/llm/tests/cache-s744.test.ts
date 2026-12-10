@@ -71,4 +71,14 @@ describe('缓存与降级组合（S7.44）', () => {
     expect(primary.calls).toBe(1);
     expect(cache.size).toBe(1);
   });
+
+  it('容量有限且最近读取会刷新淘汰顺序', async () => {
+    const cache = new InMemoryExtractionCache(2);
+    await cache.set('a', localResult);
+    await cache.set('b', localResult);
+    expect(await cache.get('a')).toBe(localResult);
+    await cache.set('c', localResult);
+    expect(await cache.get('b')).toBeUndefined();
+    expect(cache.size).toBe(2);
+  });
 });

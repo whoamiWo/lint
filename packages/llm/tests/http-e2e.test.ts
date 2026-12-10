@@ -100,6 +100,24 @@ describe('远端真实 HTTP 路径', () => {
     expect(result.usage.estimatedCostUsd).toBeCloseTo((120 / 1_000_000) * 0.15 + (45 / 1_000_000) * 0.6, 10);
   });
 
+  it('openai: 跨域重定向不转发 Authorization，且拒绝重定向响应', async () => {
+    const target = await stubServer((_request, response) => {
+      response.writeHead(200, { 'content-type': 'application/json' });
+      response.end(chatResponse(CLAIMS_JSON));
+    });
+    const redirect = await stubServer((_request, response) => {
+      response.writeHead(302, { location: `${target.url}/chat/completions` });
+      response.end();
+    });
+    const extractor = new OpenAIExtractor({ baseUrl: redirect.url, model: 'm', apiKey: 'sk-test-secret' });
+
+    await expect(extractor.extract({ sourcePath: 'cache.md', content: SOURCE, contentHash: 'h', promptVersion: 'claims-v1' }))
+      .rejects.toThrow(/重定向/);
+    expect(redirect.requests).toHaveLength(1);
+    expect(target.requests).toHaveLength(0);
+    expect(redirect.requests[0]?.headers.authorization).toBe('Bearer sk-test-secret');
+  });
+
   it('openai: HTTP 500 抛出 ProviderHttpError', async () => {
     const stub = await stubServer((_request, response) => {
       response.writeHead(500, { 'content-type': 'application/json' });

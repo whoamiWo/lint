@@ -2,6 +2,23 @@ import { describe, expect, it } from 'vitest';
 import { postJson, ProviderHttpError } from '../src/http';
 
 describe('响应体读取（S7.44）', () => {
+  it('重定向响应不读取正文，取消后返回明确错误', async () => {
+    let cancelled = false;
+    const fetcher = (async (_url: string, init: RequestInit) => {
+      expect(init.redirect).toBe('manual');
+      const stream = new ReadableStream<Uint8Array>({
+        start() {},
+        cancel() { cancelled = true; },
+      });
+      return new Response(stream, { status: 302, headers: { location: 'https://elsewhere.test/' } });
+    }) as typeof fetch;
+    const failure = await postJson('https://api.test/x', {}, {}, { fetch: fetcher }).catch((error: unknown) => error);
+    expect(failure).toBeInstanceOf(ProviderHttpError);
+    expect((failure as ProviderHttpError).status).toBe(502);
+    expect((failure as ProviderHttpError).message).toContain('重定向');
+    expect(cancelled).toBe(true);
+  });
+
   it('响应体读取阶段超时，也要映射为可读的中文超时错误', async () => {
     const fetcher = (async () => {
       const stream = new ReadableStream<Uint8Array>({

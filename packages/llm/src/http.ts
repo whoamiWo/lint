@@ -29,12 +29,22 @@ export async function postJson(
         method: 'POST',
         headers: { 'content-type': 'application/json', ...headers },
         body: JSON.stringify(body),
+        redirect: 'manual',
         signal: controller.signal,
       });
     } catch (error) {
       throw new ProviderHttpError(0, isAbort(error) ? '模型请求超时。' : '模型请求失败。');
     }
-    if (!response.ok) throw new ProviderHttpError(response.status, `模型服务返回 HTTP ${response.status}。`);
+    if (response.status >= 300 && response.status < 400) {
+      await response.body?.cancel().catch(() => undefined);
+      controller.abort();
+      throw new ProviderHttpError(502, '模型服务返回重定向，已停止请求。');
+    }
+    if (!response.ok) {
+      await response.body?.cancel().catch(() => undefined);
+      controller.abort();
+      throw new ProviderHttpError(response.status, `模型服务返回 HTTP ${response.status}。`);
+    }
 
     // 流式读取：超限立即取消，内存峰值与响应体大小无关。
     // 读取阶段的超时（响应头已返回、body 卡住）同样是 AbortError，

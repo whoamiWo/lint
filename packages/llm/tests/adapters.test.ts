@@ -51,6 +51,16 @@ describe('OpenAI 适配器', () => {
     expect((init.headers as Record<string, string>).authorization).toBe('Bearer k');
   });
 
+  it('非法用量被拒绝，不生成不可读的成本记录', async () => {
+    const fetcher = (async () => jsonResponse({
+      choices: [{ message: { content: claimsPayload } }],
+      usage: { prompt_tokens: -1, completion_tokens: 1e100 },
+    })) as unknown as typeof fetch;
+    const extractor = new OpenAIExtractor({ baseUrl: 'https://api.test/v1', model: 'm', fetch: fetcher });
+    await expect(extractor.extract({ sourcePath: 'a.md', content: source, contentHash: 'h', promptVersion: 'v1' }))
+      .rejects.toThrow(/用量/);
+  });
+
   it('非 2xx 抛出可识别错误，不泄漏响应正文', async () => {
     const fetchSpy = vi.fn(async () => new Response('secret-internal-detail', { status: 401 }));
     const extractor = new OpenAIExtractor({ baseUrl: 'https://api.test/v1', model: 'm', apiKey: 'k', fetch: fetchSpy as unknown as typeof fetch });
@@ -62,6 +72,19 @@ describe('OpenAI 适配器', () => {
     } catch (error) {
       expect(String(error)).not.toContain('secret-internal-detail');
     }
+  });
+
+  it('非 2xx 立即取消响应体，不遗留持续占用的连接', async () => {
+    let cancelled = false;
+    const body = new ReadableStream<Uint8Array>({
+      start() {},
+      cancel() { cancelled = true; },
+    });
+    const response = new Response(body, { status: 500 });
+    const extractor = new OpenAIExtractor({ baseUrl: 'https://api.test/v1', model: 'm', fetch: (async () => response) as unknown as typeof fetch });
+    await expect(extractor.extract({ sourcePath: 'a.md', content: source, contentHash: 'h', promptVersion: 'v1' }))
+      .rejects.toThrowError(/HTTP 500/);
+    expect(cancelled).toBe(true);
   });
 
   it('超时被转成可读错误', async () => {
@@ -103,6 +126,29 @@ describe('Anthropic 适配器', () => {
     const [url, init] = fetchSpy.mock.calls[0] as unknown as [string, RequestInit];
     expect(url).toBe('https://api.test/v1/messages');
     expect((init.headers as Record<string, string>)['anthropic-version']).toBeTruthy();
+  });
+});
+
+describe('远端密钥传输安全', () => {
+  it.each([
+    ['OpenAI', OpenAIExtractor],
+    ['Anthropic', AnthropicExtractor],
+  ])('%s 在发送前拒绝非 loopback 的明文 HTTP，密钥不会交给 fetch', async (_name, Extractor) => {
+    const fetchSpy = vi.fn(async () => jsonResponse({}));
+    expect(() => new Extractor({ baseUrl: 'http://api.example.com', model: 'm', apiKey: 'secret', fetch: fetchSpy as unknown as typeof fetch }))
+      .toThrow(/HTTPS|明文|loopback|本机/);
+    expect(fetchSpy).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['OpenAI', OpenAIExtractor],
+    ['Anthropic', AnthropicExtractor],
+  ])('%s 允许携带密钥访问 loopback HTTP', async (_name, Extractor) => {
+    const fetchSpy = vi.fn(async () => jsonResponse({}));
+    const extractor = new Extractor({ baseUrl: 'http://127.0.0.1:8080', model: 'm', apiKey: 'secret', fetch: fetchSpy as unknown as typeof fetch });
+
+    await extractor.extract({ sourcePath: 'a.md', content: source, contentHash: 'h', promptVersion: 'v1' }).catch(() => undefined);
+    expect(fetchSpy).toHaveBeenCalledOnce();
   });
 });
 

@@ -8,13 +8,29 @@ export interface ExtractionCache {
 
 export class InMemoryExtractionCache implements ExtractionCache {
   readonly #store = new Map<string, ExtractionResult>();
+  readonly #capacity: number;
+
+  constructor(capacity = 1000) {
+    if (!Number.isSafeInteger(capacity) || capacity < 1) throw new Error('缓存容量必须是正整数。');
+    this.#capacity = capacity;
+  }
 
   async get(key: string): Promise<ExtractionResult | undefined> {
-    return this.#store.get(key);
+    const value = this.#store.get(key);
+    if (value !== undefined) {
+      this.#store.delete(key);
+      this.#store.set(key, value);
+    }
+    return value;
   }
 
   async set(key: string, value: ExtractionResult): Promise<void> {
+    this.#store.delete(key);
     this.#store.set(key, value);
+    if (this.#store.size > this.#capacity) {
+      const oldest = this.#store.keys().next().value as string;
+      this.#store.delete(oldest);
+    }
   }
 
   get size(): number {
