@@ -12,3 +12,5 @@ coverage/
 .DS_Store
 Thumbs.db
 .lintwiki/
+.audit/
+.audit-secret-scan.txt
