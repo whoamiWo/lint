@@ -1,3 +1,7 @@
+import { createHash } from 'node:crypto';
+
+const H_OLD = createHash('sha256').update('H_OLD').digest('hex');
+const H_NEW = createHash('sha256').update('H_NEW').digest('hex');
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -42,7 +46,7 @@ describe('恢复接口的错误体', () => {
       runId: 'r-unsafe',
       planId: 'p1',
       startedAt: '2026-01-01T00:00:00.000Z',
-      files: [{ path: 'a.md', beforeHash: 'H_OLD', afterHash: 'H_NEW' }],
+      files: [{ path: 'a.md', beforeHash: H_OLD, afterHash: H_NEW }],
     });
     await markFailed(root, 'r-unsafe', '索引失败');
 
@@ -71,7 +75,7 @@ describe('恢复接口的错误体', () => {
       expect(await ws.store.claimPlan(plan.id)).toBe(true);
       await createJournal(root, {
         runId: 'r-before', planId: plan.id, startedAt: '1',
-        files: [{ path: 'topics/note.md', beforeHash: null, afterHash: 'H_NEW' }],
+        files: [{ path: 'topics/note.md', beforeHash: null, afterHash: H_NEW }],
       });
       await markFailed(root, 'r-before', 'rename 前中断');
       const instance = await startServer({ port: 0, token: TOKEN, workspace: root });

@@ -4,6 +4,8 @@ import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { startServer } from '../src/index';
+import { Socket } from 'node:net';
+import { setTimeout as delay } from 'node:timers/promises';
 
 const dirs: string[] = [];
 afterEach(async () => {
@@ -32,6 +34,54 @@ async function request(server: Awaited<ReturnType<typeof startServer>>, path: st
 }
 
 describe('workspace 初始化 API', () => {
+  it('监听失败后关闭 SQLite，Windows 上可立即清理工作区', async () => {
+    const first = await startServer({ port: 0, token: 'token', workspace: await root(true) });
+    try {
+      await expect(startServer({ port: first.port, token: 'token', workspace: await root(true) })).rejects.toThrow();
+    } finally {
+      await first.close();
+    }
+  });
+
+  it('慢速请求不能无限阻止服务关闭和 SQLite 清理', async () => {
+    const server = await startServer({ port: 0, token: 'token', workspace: await root(true) });
+    const socket = new Socket();
+    await new Promise<void>((resolve, reject) => {
+      socket.once('error', reject);
+      socket.connect(server.port, '127.0.0.1', resolve);
+    });
+    socket.write('POST /api/preview HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer token\r\nTransfer-Encoding: chunked\r\n\r\n1\r\n{\r\n');
+    await delay(50);
+    const started = Date.now();
+    await server.close();
+    expect(Date.now() - started).toBeLessThan(3000);
+    socket.destroy();
+  }, 5000);
+
+  it('超过正文上限时不等待完整请求即可关闭服务', async () => {
+    const server = await startServer({ port: 0, token: 'token', workspace: await root(true) });
+    const socket = new Socket();
+    socket.on('error', () => undefined);
+    try {
+      await new Promise<void>((resolve, reject) => {
+        socket.once('error', reject);
+        socket.connect(server.port, '127.0.0.1', resolve);
+      });
+      socket.write(`POST /api/preview HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer token\r\nContent-Length: ${1024 * 1024 + 1}\r\n\r\n{`);
+      socket.on('data', () => undefined);
+      await delay(100);
+      await server.close();
+      const ended = new Promise<void>((resolve) => socket.once('close', resolve));
+      await Promise.race([
+        ended,
+        delay(1000).then(() => { throw new Error('关闭服务后客户端连接仍未结束'); }),
+      ]);
+    } finally {
+      socket.destroy();
+      await server.close();
+    }
+  });
+
   it('无 config 时可启动并报告 needsInit', async () => {
     const server = await startServer({ port: 0, token: 'token', workspace: await root(false) });
     try {

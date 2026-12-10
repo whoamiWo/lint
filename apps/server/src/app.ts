@@ -14,6 +14,7 @@ export interface RequestHandlerOptions {
 }
 
 function json(response: import('node:http').ServerResponse, status: number, body: unknown): void {
+  if (response.headersSent || response.destroyed) return;
   response.writeHead(status, {
     'content-type': 'application/json; charset=utf-8',
     'cache-control': 'no-store',
@@ -34,14 +35,20 @@ type BodyResult =
 async function readBody(request: import('node:http').IncomingMessage): Promise<BodyResult> {
   const chunks: Buffer[] = [];
   let total = 0;
-  for await (const chunk of request) {
+  // Content-Length 缺失时可使用分块传输；未发送首字节会让 for-await 永久等待。
+  const timer = setTimeout(() => request.destroy(), 30_000);
+  timer.unref();
+  try {
+    for await (const chunk of request) {
     total += (chunk as Buffer).length;
     if (total > MAX_BODY_BYTES) {
-      // 先排空剩余数据，避免底层连接悬挂，再拒绝。
-      for await (const _ignored of request) void _ignored;
+      // 不再等待攻击者可能永不结束的剩余正文；响应发送后关闭连接。
       return { ok: false, reason: 'too-large' };
     }
-    chunks.push(Buffer.from(chunk as Uint8Array));
+      chunks.push(Buffer.from(chunk as Uint8Array));
+    }
+  } finally {
+    clearTimeout(timer);
   }
   if (chunks.length === 0) return { ok: true, value: {} };
   try {
@@ -140,6 +147,13 @@ export function createRequestHandler(options: RequestHandlerOptions) {
           message: '这次请求的内容太大，已停止处理。',
           hint: '请减少请求内容后重试。',
         });
+        // 预声明超限仍有可发送的 413；流式读取超限走下方立即断连分支。
+        response.setHeader('connection', 'close');
+        if (request.complete === true) request.resume();
+        else {
+          const timer = setTimeout(() => request.destroy(), 50);
+          timer.unref();
+        }
         return;
       }
       const bodyResult = request.method === 'POST'
@@ -147,6 +161,8 @@ export function createRequestHandler(options: RequestHandlerOptions) {
         : { ok: true as const, value: {} };
       if (!bodyResult.ok) {
         if (bodyResult.reason === 'too-large') {
+          response.setHeader('connection', 'close');
+          response.once('finish', () => request.destroy());
           json(response, ERROR_HTTP_STATUS.PAYLOAD_TOO_LARGE, {
             code: 'PAYLOAD_TOO_LARGE',
             message: '这次请求的内容太大，已停止处理。',

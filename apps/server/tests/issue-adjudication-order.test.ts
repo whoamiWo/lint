@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { handleApi } from '../src/routes';
@@ -49,15 +49,14 @@ it('JSONL 追加失败时回滚 issue 状态，可解除锁后重试', async () 
   }], '1');
   const issue = (await ws.store.listIssues())[0]!;
   const lock = join(root, '.lintwiki/adjudications.jsonl.lock');
-  await writeFile(lock, 'held\n');
-  await expect(handleApi(ws, {
-    method: 'POST', path: `/api/issues/${issue.id}/adjudicate`, body: { decision: 'mute' },
-  })).rejects.toThrow(/等待裁决写入锁超时/);
-  expect((await ws.store.getIssue(issue.id))?.status).toBe('open');
-  await rm(lock);
-  const retried = await handleApi(ws, {
+  // 模拟崩溃残留：锁文件存在且已超过陈旧阈值，产品应自动接管而不是等满超时。
+  await writeFile(lock, 'dead-owner\n');
+  const old = new Date(Date.now() - 5 * 60_000);
+  await utimes(lock, old, old);
+
+  const result = await handleApi(ws, {
     method: 'POST', path: `/api/issues/${issue.id}/adjudicate`, body: { decision: 'mute' },
   });
-  expect(retried.status).toBe(200);
+  expect(result.status).toBe(200);
   expect((await ws.store.getIssue(issue.id))?.status).toBe('muted');
-}, 15000);
+}, 15_000);

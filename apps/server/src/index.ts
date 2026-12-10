@@ -26,13 +26,19 @@ export async function startServer(options: StartServerOptions): Promise<ServerIn
   const workspace = options.workspace ? await openWorkspace(options.workspace) : undefined;
   const server: Server = createServer(createRequestHandler({ token: options.token, workspace, ...(options.webRoot ? { webRoot: options.webRoot } : {}) }));
 
-  await new Promise<void>((resolve, reject) => {
-    server.once('error', reject);
-    server.listen(options.port ?? 7420, host, () => {
-      server.removeListener('error', reject);
-      resolve();
+  try {
+    await new Promise<void>((resolve, reject) => {
+      server.once('error', reject);
+      server.listen(options.port ?? 7420, host, () => {
+        server.removeListener('error', reject);
+        resolve();
+      });
     });
-  });
+  } catch (error) {
+    server.closeAllConnections();
+    await workspace?.close();
+    throw error;
+  }
 
   const addressInfo = server.address();
   if (!addressInfo || typeof addressInfo === 'string') {
@@ -48,10 +54,24 @@ export async function startServer(options: StartServerOptions): Promise<ServerIn
     token: options.token,
     workspace,
     close: async () => {
-      await new Promise<void>((resolve, reject) => {
-        server.close((error) => (error ? reject(error) : resolve()));
-      });
-      await workspace?.close();
+      if (!server.listening) {
+        await workspace?.close();
+        return;
+      }
+      server.closeIdleConnections();
+      // 给正在落盘的短请求一个收尾窗口，随后断开慢速/不完整请求。
+      // 否则一个永不结束的 POST 会让 SIGINT 和 SQLite 清理永久等待。
+      const forceClose = setTimeout(() => server.closeAllConnections(), 250);
+      forceClose.unref();
+      try {
+        await new Promise<void>((resolve, reject) => {
+          server.close((error) => (error ? reject(error) : resolve()));
+        });
+      } finally {
+        clearTimeout(forceClose);
+        server.closeAllConnections();
+        await workspace?.close();
+      }
     },
   };
 }
