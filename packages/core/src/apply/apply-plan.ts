@@ -239,10 +239,24 @@ async function runApplyPlan(input: RunApplyPlanInput): Promise<ApplyPlanResult> 
     const beforeBlocks = new Map<string, BlockSnapshot[]>(
       await Promise.all(conflictPages.map(async (page) => [page.pageKey, await store.listBlocks(page.pageKey)] as const)),
     );
+    // claims 同理：repairIndex 会按磁盘 entries 重建候选结论，手改时贴进来的
+    // 「（来源：x.md:9）」也会被当成真实结论，进而参与冲突分组。
+    const beforeClaims = new Map<string, ClaimRecord[]>(
+      await Promise.all(conflictPages.map(async (page) => [page.pageKey, await store.listClaims(page.pageKey)] as const)),
+    );
     await repairIndex({ config, store, baseDir });
     for (const [pageKey, blocks] of beforeBlocks) {
       await store.reconcileBlocks?.(pageKey, blocks.map((block) => block.blockKey));
       for (const block of blocks) await store.upsertBlock(block);
+    }
+    for (const [pageKey, claims] of beforeClaims) {
+      const byBlock = new Map<string, ClaimRecord[]>();
+      for (const claim of claims) byBlock.set(claim.blockKey, [...(byBlock.get(claim.blockKey) ?? []), claim]);
+      // entries 是 repairIndex 唯一重建的区块；即使还原为空也要 replace，
+      // 否则手改时贴进来的伪条目会留在索引里。
+      for (const blockKey of new Set(['entries', ...byBlock.keys()])) {
+        await store.upsertClaims(pageKey, blockKey, byBlock.get(blockKey) ?? [], { replace: true });
+      }
     }
     // repairIndex 描述磁盘，不等于来源已经写入 Wiki。恢复冲突来源的真实旧哈希，
     // 否则冲突被跳过一轮后就会被误判为已同步。

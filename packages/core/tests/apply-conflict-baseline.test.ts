@@ -96,8 +96,7 @@ describe('冲突页的基线不被 apply 静默覆盖（S7.182）', () => {
     await ws.store.close();
   });
 
-  it('非冲突页的基线在 apply 后照常更新', async () => {
-    const ws = await setup();
+  it('非冲突页的基线在 apply 后照常更新', async () => {    const ws = await setup();
     await writeFile(join(ws.sources, 'other.md'), '---\nwiki_page: topics/other\n---\n# 其他\n\n- 第一版。\n');
     const first = await buildPlan({ config: ws.config, store: ws.store, baseDir: ws.root });
     await applyPlan({ config: ws.config, store: ws.store, planId: first.id, baseDir: ws.root });
@@ -110,6 +109,32 @@ describe('冲突页的基线不被 apply 静默覆盖（S7.182）', () => {
 
     const afterOther = await hashes(ws.store, 'topics/other');
     expect(afterOther['entries']).not.toBe(beforeOther['entries']);
+    await ws.store.close();
+  });
+
+  it('冲突页的 claims 也不会被手改内容污染', async () => {
+    const ws = await setup();
+    const first = await buildPlan({ config: ws.config, store: ws.store, baseDir: ws.root });
+    await applyPlan({ config: ws.config, store: ws.store, planId: first.id, baseDir: ws.root });
+    const before = await ws.store.listClaims('topics/cache');
+    expect(before.length).toBeGreaterThan(0);
+
+    const pagePath = join(ws.wiki, 'topics', 'cache.md');
+    const page = await readFile(pagePath, 'utf8');
+    // 手改时顺手贴了一条带来源标注的行：它不该进裁决索引，因为这一页并没有被确认写入。
+    await writeFile(
+      pagePath,
+      page.replace('<!-- wiki:auto:end key=entries -->', '- 手改加的条目（来源：`fake.md:9`）\n<!-- wiki:auto:end key=entries -->'),
+    );
+    await writeFile(join(ws.sources, 'cache.md'), note.replace('使用本地缓存。', '使用本地缓存（来源改了）。'));
+
+    const plan = await buildPlan({ config: ws.config, store: ws.store, baseDir: ws.root });
+    expect(plan.pages[0]?.action).toBe('conflict');
+    await applyPlan({ config: ws.config, store: ws.store, planId: plan.id, baseDir: ws.root });
+
+    const after = await ws.store.listClaims('topics/cache');
+    expect(after.map((claim) => claim.sourcePath)).not.toContain('fake.md');
+    expect(after.map((claim) => claim.claimKey).sort()).toEqual(before.map((claim) => claim.claimKey).sort());
     await ws.store.close();
   });
 });

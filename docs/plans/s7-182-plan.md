@@ -76,3 +76,16 @@ await options.store.upsertBlock({ pageKey, blockKey: span.key, contentHash: sha2
 - 反向验证：注释掉 blocks 恢复代码 → 第 2、3、5 条变红。
 - 绿色包重跑取证序列：第 6 步基线应保持 `f9dfbf24`，第 7 步仍 `conflict`。
 - `corepack pnpm check` 全绿。
+
+## 追加：claims 同样被污染（已修）
+
+修复 blocks 之后同族检查发现：`repair-index.ts:151-186` 还会按磁盘 entries 重建 claims
+（`upsertClaims(pageKey, 'entries', claims, { replace: true })`）。冲突页被手改时贴进来的
+`（来源：x.md:9）` 行会被当成真实结论写进 `claims` 表，并参与 `CLAIM_CONFLICT` 分组；
+手改删掉的条目则会从索引里消失。
+
+处理：与 blocks 一起快照 `listClaims(pageKey)`，repair 之后按 blockKey 分组 `replace` 还原，
+`entries` 即使还原为空也执行 replace（否则伪条目会残留）。
+
+验证：新增用例「冲突页的 claims 也不会被手改内容污染」——修复前 `fake.md` 出现在 claims，
+修复后通过；反向验证禁用还原循环 → 该用例变红。全量 842 绿。
