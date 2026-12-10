@@ -17,6 +17,19 @@ function run(dir, args) {
   });
 }
 
+/**
+ * 期望失败的命令：返回输出，意外成功就直接报错。
+ * 非零退出时 execFileSync 把输出放在 error.stdout / error.stderr 里。
+ */
+function runFailing(dir, args) {
+  try {
+    run(dir, args);
+  } catch (error) {
+    return `${error.stdout ?? ''}${error.stderr ?? ''}`;
+  }
+  throw new Error(`期望失败但命令成功了：${args.join(' ')}`);
+}
+
 export default async function selfCheck(dir) {
   const workspace = join(tmpdir(), `lintwiki-selfcheck-${process.pid}-${Date.now()}`);
   await rm(workspace, { recursive: true, force: true });
@@ -41,9 +54,28 @@ export default async function selfCheck(dir) {
     if (planJson.pages.length !== 1) throw new Error('预览未产生预期页面');
     results.push(['preview', `1 个页面 / ${planJson.estimate.estimatedTokens} tokens`]);
 
+    // 配置诊断：字段写错要说字段，JSON 写坏要说 JSON。
+    // 两者曾共用一句「不是合法的 JSON」，用户会删掉整份配置重来。
+    const configPath = join(workspace, '.lintwiki', 'config.json');
+    const validConfig = JSON.stringify({ sources: 'sources', wiki: 'wiki', pageMapping: { strategy: 'directory' } });
+    await writeFile(configPath, JSON.stringify({ sources: 'sources', wiki: 'wiki', providers: { default: 'openai' } }));
+    const schemaOut = runFailing(dir, ['preview', '--root', workspace]);
+    if (!schemaOut.includes('providers.model')) {
+      throw new Error(`字段写错时没说是哪个字段：\n${schemaOut}`);
+    }
+    if (schemaOut.includes('不是合法的 JSON')) {
+      throw new Error(`字段写错却被报成 JSON 不合法：\n${schemaOut}`);
+    }
+    await writeFile(configPath, '{"sources":"sources",');
+    const syntaxOut = runFailing(dir, ['preview', '--root', workspace]);
+    if (!syntaxOut.includes('不是合法的 JSON') || !/第 \d+ 行/.test(syntaxOut)) {
+      throw new Error(`JSON 写坏时没说清位置：\n${syntaxOut}`);
+    }
+    await writeFile(configPath, validConfig);
+    results.push(['配置诊断', '字段错与语法错分开']);
+
     const webIndex = join(dir, 'web', 'index.html');
     results.push(['web 资源', existsSync(webIndex) ? '存在' : '缺失']);
-
     const manifest = JSON.parse(await readFile(join(dir, 'manifest.json'), 'utf8'));
     const runningVersion = run(dir, ['--version']).trim();
     if (manifest.app !== runningVersion) {
