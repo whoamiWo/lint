@@ -4,7 +4,7 @@ import { randomUUID } from 'node:crypto';
 import type { LintWikiConfig } from '../config/schema.js';
 import { LintWikiError } from '../errors/codes.js';
 import { runLintSuite } from '../lint/run-suite.js';
-import type { ClaimRecord } from '../ports/store.js';
+import type { ClaimRecord, BlockSnapshot } from '../ports/store.js';
 import { parseBlocks } from '../markdown/block.js';
 import { scanMarkdown, sha256 } from '../markdown/scan.js';
 import { CompilePlanSchema, type CompilePlan, type PlanPage } from '../plan/types.js';
@@ -230,7 +230,20 @@ async function runApplyPlan(input: RunApplyPlanInput): Promise<ApplyPlanResult> 
     const beforeRepair = new Map(await Promise.all(
       plan.pages.flatMap((page) => page.sourcePaths).map(async (path) => [path, await store.getSource(path)] as const),
     ));
+    // repairIndex 会按磁盘上的页面内容重写 blocks。对冲突页来说，磁盘内容正是
+    // 用户手改后的版本，直接写回等于把「没人确认过的修改」变成基线，下一次来源
+    // 变化就会静默覆盖它。所以先快照，repair 之后再还原。
+    const conflictPages = plan.pages.filter(
+      (page) => page.action === 'conflict' || (page.action === 'skipped' && page.reason === 'conflict'),
+    );
+    const beforeBlocks = new Map<string, BlockSnapshot[]>(
+      await Promise.all(conflictPages.map(async (page) => [page.pageKey, await store.listBlocks(page.pageKey)] as const)),
+    );
     await repairIndex({ config, store, baseDir });
+    for (const [pageKey, blocks] of beforeBlocks) {
+      await store.reconcileBlocks?.(pageKey, blocks.map((block) => block.blockKey));
+      for (const block of blocks) await store.upsertBlock(block);
+    }
     // repairIndex 描述磁盘，不等于来源已经写入 Wiki。恢复冲突来源的真实旧哈希，
     // 否则冲突被跳过一轮后就会被误判为已同步。
     for (const page of plan.pages) {

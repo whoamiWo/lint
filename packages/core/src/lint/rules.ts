@@ -35,7 +35,7 @@ export const LINT_RULES: Record<LintRuleId, LintRule> = {
     severity: 'error',
     layer: 'L0',
     message: '自动生成区域的内容被手动改过，为避免覆盖你的修改，本次未写入。',
-    hint: '请在该页面手动合并，或选择以你的修改为新的基线后重新预览。',
+    hint: '想保留这次修改：把 sources 里对应的行改成与页面完全一致（含「（来源：…）」后缀、行号不变）后重新预览；想放弃修改：把页面自动区域恢复成上次生成的内容。',
   },
   // 注意：PLAN_STALE 不是 Lint 问题，是 apply 的错误码（errors/codes.ts，409）。
   // 不放在这里，是为了保证「规则表里每个规则都有真实触发入口」。

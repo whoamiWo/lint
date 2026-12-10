@@ -50,7 +50,7 @@ export const ERROR_HINTS: Record<ErrorCode, string> = {
   PAGE_NOT_MANAGED: '请改用其他页面，或手动加入自动生成标记后再试。',
   PLAN_STALE: '请重新预览变更，确认后再应用。',
   PLAN_ALREADY_APPLIED: '如需再次写入，请重新预览并生成新的变更。',
-  BLOCK_CONFLICT: '请选择以你的版本为基线，或手动合并后再试。',
+  BLOCK_CONFLICT: '请先把 sources 里对应的行改成与页面完全一致（含「（来源：…）」后缀、行号不变），重新预览后再应用。',
   BLOCK_MALFORMED: '请检查开始/结束标记是否成对，修复后重新预览。',
   IO_ERROR: '请检查目标目录是否存在、是否被其他程序占用。',
   DB_ERROR: '请关闭 LintWiki 后删除本地索引目录并重新扫描。',
