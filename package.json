@@ -4,7 +4,7 @@
   "private": true,
   "packageManager": "pnpm@10.34.9",
   "engines": {
-    "node": ">=22.0.0"
+    "node": ">=22.19.0"
   },
   "scripts": {
     "typecheck": "tsc -p tsconfig.typecheck.json --noEmit",
@@ -18,7 +18,7 @@
     "build:portable": "node tools/spike-package/build-portable.mjs",
     "verify:portable": "node tools/release/verify-portable.mjs",
     "check": "tsc -p tsconfig.typecheck.json --noEmit && depcruise --config .dependency-cruiser.cjs packages apps && node tools/release/check-coverage-map.mjs && vitest run",
-    "release:zip": "node tools/release/make-zip.mjs",
+    "release:zip": "node tools/spike-package/build-portable.mjs && node tools/release/verify-portable.mjs && node tools/release/make-zip.mjs",
     "check:coverage": "node tools/release/check-coverage-map.mjs"
   },
   "pnpm": {
@@ -32,6 +32,6 @@
     "esbuild": "^0.28.2",
     "tsx": "^4.19.2",
     "typescript": "^5.7.2",
-    "vitest": "^3.0.5"
+    "vitest": "^4.1.12"
   }
 }
