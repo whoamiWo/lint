@@ -28,12 +28,17 @@ import { claimKeyCandidates } from '@lintwiki/core/claims/normalize';
 import { computeStoredConflicts } from '@lintwiki/core/claims/conflicts-db';
 import { SCHEMA_VERSION } from '@lintwiki/storage';
 import { buildMatchQuery } from '@lintwiki/core/search/tokenize';
+import { buildFallbackOrQuery, buildPrefixMatchQuery, rankWithTitleBoost } from './search-enhance.js';
 import { toHits } from '@lintwiki/core/search/search';
 import type { AdjudicationDecision, AdjudicationRequest } from '@lintwiki/core/adjudication/types';
 import type { BlockProvenanceRecord, LintIssueStatus } from '@lintwiki/core/ports/store';
-import { openFailed, resolveOpenTarget, openExternally } from './open.js';
+import { openFailed, resolveOpenTarget, openAtLine, type OpenTarget } from './open.js';
+import { captureUndoSnapshot, discardUndoSnapshot, getUndoStatus, undoLastApply } from './undo.js';
 import type { Workspace } from './workspace.js';
 import { initializeWorkspace, refreshWorkspaceState } from './workspace.js';
+import { installSampleSources } from './sample.js';
+import { importPdfFiles, type PdfImportFileInput } from './pdf-import.js';
+import { buildLinkGraph } from './graph.js';
 
 function isErrno(error: unknown, code: string): boolean {
   return typeof error === 'object' && error !== null && 'code' in error && error.code === code;
@@ -144,6 +149,12 @@ export async function handleApi(
     if (runId === undefined) return fail('CONFIG_INVALID', { reason: '运行标识包含非法编码。' });
     return recoverRun(workspace, runId);
   }
+  if (method === 'POST' && path === '/api/issues/batch') return batchAdjudicate(workspace, request.body);
+  if (method === 'GET' && path === '/api/undo') return ok(await getUndoStatus(workspace));
+  if (method === 'POST' && path === '/api/undo') {
+    const undone = await undoLastApply(workspace);
+    return ok({ ok: true, ...undone });
+  }
   if (method === 'GET' && path === '/api/issues') return listIssues(workspace);
   if (method === 'GET' && path.startsWith('/api/issues/')) return getIssue(workspace, path.slice('/api/issues/'.length));
   if (method === 'POST' && path.startsWith('/api/issues/') && path.endsWith('/adjudicate')) {
@@ -152,6 +163,7 @@ export async function handleApi(
     return adjudicate(workspace, issueId, request.body);
   }
   if (method === 'GET' && path === '/api/pages') return listPages(workspace);
+  if (method === 'GET' && path === '/api/graph') return getLinkGraph(workspace);
   if (method === 'GET' && path.startsWith('/api/pages/')) {
     const pageKey = safeDecode(path.slice('/api/pages/'.length));
     if (pageKey === undefined) return fail('CONFIG_INVALID', { reason: '页面标识包含非法编码。' });
@@ -159,6 +171,17 @@ export async function handleApi(
   }
   if (method === 'POST' && path === '/api/scan') return scan(workspace);
   if (method === 'POST' && path === '/api/preview') return preview(workspace);
+  if (method === 'POST' && path === '/api/sample') return loadSample(workspace);
+  if (method === 'POST' && path === '/api/import/pdf') {
+    const body = (request.body ?? {}) as { files?: PdfImportFileInput[]; parser?: string };
+    if (!body || typeof body !== 'object' || !Array.isArray(body.files)) {
+      return fail('CONFIG_INVALID', { field: 'files' });
+    }
+    if (body.parser !== undefined && body.parser !== 'builtin' && body.parser !== 'mineru') {
+      return fail('CONFIG_INVALID', { field: 'parser' });
+    }
+    return ok(await importPdfFiles(workspace, body.files, body.parser === 'mineru' ? { parser: 'mineru' } : {}));
+  }
   if (method === 'GET' && path.startsWith('/api/plans/')) {
     const planId = safeDecode(path.slice('/api/plans/'.length));
     if (planId === undefined) return fail('CONFIG_INVALID', { reason: '计划标识包含非法编码。' });
@@ -258,21 +281,74 @@ async function adjudicate(workspace: Workspace, issueId: string, body: unknown):
     createdAt: new Date().toISOString(),
   };
 
-  const path = adjudicationPath(workspace);
-  await workspace.store.setIssueStatus(issueId, DECISION_TO_STATUS[request.decision]);
-  // 先提交状态，避免状态失败却提前写入裁决、重试被 mute 事件拦住。
+  const status = await commitIssueDecision(workspace, issue, event);
+  return ok({ ok: true, event, status });
+}
 
-  // 只追加，不整文件重写：避免两个请求并发时互相覆盖。
+type StoredIssue = NonNullable<Awaited<ReturnType<Workspace['store']['getIssue']>>>;
+
+async function commitIssueDecision(
+  workspace: Workspace,
+  issue: StoredIssue,
+  event: {
+    id: string;
+    targetType: 'issue';
+    targetKey: string;
+    decision: AdjudicationDecision;
+    actor: string;
+    note: string;
+    evidenceSnapshotHash: string;
+    createdAt: string;
+  },
+): Promise<LintIssueStatus> {
+  const status = DECISION_TO_STATUS[event.decision];
+  await workspace.store.setIssueStatus(issue.id, status);
+  // 先提交状态，避免状态失败却提前写入裁决、重试被 mute 事件拦住。
   try {
-    await appendAdjudicationToFile(path, event);
+    await appendAdjudicationToFile(adjudicationPath(workspace), event);
   } catch (error) {
-    // JSONL 是 plan 的裁决事实源；追加失败必须撤回 SQLite 投影，
-    // 否则 UI 显示已裁决而下一次 plan 仍看到未裁决，且同一请求无法重试。
-    await workspace.store.setIssueStatus(issueId, issue.status);
+    // JSONL 是 plan 的裁决事实源；追加失败必须撤回 SQLite 投影。
+    await workspace.store.setIssueStatus(issue.id, issue.status);
     throw error;
   }
+  return status;
+}
 
-  return ok({ ok: true, event, status: DECISION_TO_STATUS[request.decision] });
+/** 批量处理：单条失败不中断整批（跳过不存在的或已处理的项），但 JSONL 追加失败仍会触发回滚。 */
+async function batchAdjudicate(workspace: Workspace, body: unknown): Promise<ApiResult> {
+  const textError = adjudicationTextError(body);
+  if (textError) return textError;
+  const request = (body ?? {}) as { issueIds?: unknown; decision?: AdjudicationDecision; note?: string; actor?: string };
+  if (!Array.isArray(request.issueIds) || request.issueIds.length === 0 || request.issueIds.length > 200 ||
+      !request.issueIds.every((id): id is string => typeof id === 'string' && id.length > 0)) {
+    return fail('CONFIG_INVALID', { field: 'issueIds' });
+  }
+  const allowed: AdjudicationDecision[] = ['accept', 'reject', 'merge', 'defer', 'mute'];
+  if (!request.decision || !allowed.includes(request.decision)) return fail('CONFIG_INVALID', { field: 'decision' });
+
+  const decision = request.decision;
+  let processed = 0;
+  let skipped = 0;
+  for (const id of [...new Set(request.issueIds)]) {
+    const issue = await workspace.store.getIssue(id);
+    if (!issue || issue.status !== 'open') {
+      skipped += 1;
+      continue;
+    }
+    const snapshot = evidenceSnapshotHash([issue.ruleId, issue.pageKey, issue.blockKey ?? '', issue.evidence]);
+    await commitIssueDecision(workspace, issue, {
+      id: randomUUID(),
+      targetType: 'issue',
+      targetKey: issue.fingerprint,
+      decision,
+      actor: request.actor ?? 'local-user',
+      note: request.note ?? '',
+      evidenceSnapshotHash: snapshot,
+      createdAt: new Date().toISOString(),
+    });
+    processed += 1;
+  }
+  return ok({ ok: true, decision, processed, skipped, status: DECISION_TO_STATUS[decision] });
 }
 
 interface PageView {
@@ -292,9 +368,37 @@ interface PageView {
   claims: Array<{ text: string; sourcePath: string; startLine: number }>;
 }
 
+async function loadSample(workspace: Workspace): Promise<ApiResult> {
+  const result = await installSampleSources(workspace);
+  return ok(result);
+}
+
 async function listPages(workspace: Workspace): Promise<ApiResult> {
   const pages = await workspace.store.listPages();
   return ok({ pages });
+}
+
+async function getLinkGraph(workspace: Workspace): Promise<ApiResult> {
+  // 直接读磁盘上的 Wiki .md：手工新建或外部工具生成的页面还没进 pages 索引表时也能出现在图谱里。
+  const { readdir } = await import('node:fs/promises');
+  const { posix, relative: relPath } = await import('node:path');
+  const inputs: Array<{ pageKey: string; path: string; content: string }> = [];
+  async function walk(dir: string): Promise<void> {
+    const entries = await readdir(dir, { withFileTypes: true }).catch(() => []);
+    for (const entry of entries) {
+      const full = join(dir, entry.name);
+      if (!isRealPathWithin(workspace.wikiDir, full)) continue;
+      if (entry.isDirectory()) await walk(full);
+      else if (entry.isFile() && entry.name.toLowerCase().endsWith('.md')) {
+        const path = relPath(workspace.wikiDir, full).replaceAll('\\', '/');
+        const pageKey = path.slice(0, -3);
+        const content = await readFile(full, 'utf8').catch(() => null);
+        if (content !== null) inputs.push({ pageKey: posix.normalize(pageKey), path, content });
+      }
+    }
+  }
+  await walk(workspace.wikiDir);
+  return ok(buildLinkGraph(inputs));
 }
 
 async function readPage(workspace: Workspace, pageKey: string): Promise<PageView | undefined> {
@@ -346,14 +450,26 @@ async function getPage(workspace: Workspace, pageKey: string): Promise<ApiResult
 }
 
 async function scan(workspace: Workspace): Promise<ApiResult> {
-  const { applySlice } = await import('@lintwiki/core/slice/apply');
-  const result = await applySlice({
-    config: workspace.config,
-    store: workspace.store,
-    mode: 'scan',
-    baseDir: workspace.root,
-  });
-  return ok({ ok: true, scanned: result.scanned });
+  // 只读扫描磁盘，不覆写 sources.contentHash：
+  // preview 靠 contentHash 判断「来源变了但还没编译」，若扫描就更新哈希，
+  // 扫描完再预览会显示「无变化」，用户永远编不进这次修改。
+  const { scanMarkdown } = await import('@lintwiki/core');
+  const files = await scanMarkdown(workspace.sourcesDir, { ignore: workspace.config.ignore });
+  const known = await workspace.store.listSources();
+  const knownByPath = new Map(known.map((item) => [item.path, item]));
+  const seen = new Set(files.map((file) => file.path));
+  const added = files.filter((file) => {
+    const item = knownByPath.get(file.path);
+    return item === undefined || item.pageKey === null;
+  }).length;
+  const modified = files.filter((file) => {
+    const item = knownByPath.get(file.path);
+    return item !== undefined && item.pageKey !== null && item.contentHash !== file.contentHash;
+  }).length;
+  const deleted = known.filter((item) => !seen.has(item.path)).length;
+  const { runLintSuite } = await import('@lintwiki/core/lint/run-suite');
+  await runLintSuite({ config: workspace.config, store: workspace.store, baseDir: workspace.root }).catch(() => undefined);
+  return ok({ ok: true, scanned: files.length, added, modified, deleted });
 }
 
 async function preview(workspace: Workspace): Promise<ApiResult> {
@@ -376,13 +492,37 @@ async function apply(workspace: Workspace, planId: string, body: unknown): Promi
   const request = (body ?? {}) as { confirm?: boolean };
   if (request.confirm !== true) return fail('CONFIG_INVALID', { field: 'confirm' });
 
-  const result = await applyPlan({
-    config: workspace.config,
-    store: workspace.store,
-    planId,
-    baseDir: workspace.root,
-  });
-  return ok(result);
+  // 写入前保存本次将覆盖页面的原文快照，供「撤销上一次应用」使用；
+  // 若 apply 未实际写入文件或抛错，立即丢弃快照，避免留下未生效的可撤销项。
+  const stored = await workspace.store.getPlan(planId);
+  let snapshotId: string | null = null;
+  if (stored) {
+    try {
+      const parsed = JSON.parse(stored.json) as { pages?: Array<{ action?: string; pagePath?: string; nextPageText?: string }> };
+      const targets = (parsed.pages ?? [])
+        .filter((page) => (page.action === 'create' || page.action === 'update') && typeof page.pagePath === 'string' && typeof page.nextPageText === 'string')
+        .map((page) => ({ path: page.pagePath as string, afterText: page.nextPageText as string }));
+      snapshotId = await captureUndoSnapshot(workspace, targets);
+    } catch {
+      // 快照失败不阻塞正常 apply，只是本次不提供撤销。
+      snapshotId = null;
+    }
+  }
+  try {
+    const result = await applyPlan({
+      config: workspace.config,
+      store: workspace.store,
+      planId,
+      baseDir: workspace.root,
+    });
+    if (result.writtenFiles.length === 0 || result.recoveryStatus !== 'completed') {
+      await discardUndoSnapshot(workspace, snapshotId);
+    }
+    return ok(result);
+  } catch (error) {
+    await discardUndoSnapshot(workspace, snapshotId);
+    throw error;
+  }
 }
 
 async function listRuns(workspace: Workspace): Promise<ApiResult> {
@@ -417,13 +557,19 @@ async function initWorkspace(workspace: Workspace, body: unknown): Promise<ApiRe
 }
 
 async function openTarget(workspace: Workspace, body: unknown): Promise<ApiResult> {
-  const request = (body ?? {}) as { target?: 'wiki' | 'sources' | 'page'; pageKey?: string };
+  const request = (body ?? {}) as { target?: OpenTarget; pageKey?: string; sourcePath?: string; line?: unknown };
   if (!request.target) return fail('CONFIG_INVALID', { field: 'target' });
-  const resolved = resolveOpenTarget(workspace, request.target, request.pageKey);
+  const resolved = resolveOpenTarget(workspace, request.target, request.pageKey, request.sourcePath);
   if (!resolved.ok) return fail('CONFIG_INVALID', { reason: resolved.reason });
+  const line = typeof request.line === 'number' && Number.isInteger(request.line) && request.line >= 1
+    ? Math.min(request.line, 1_000_000)
+    : undefined;
+  const editorCommand = process.env.LINTWIKI_EDITOR?.trim();
   try {
-    await openExternally(resolved.path);
-    return ok({ ok: true, path: resolved.path });
+    const opened = await openAtLine(resolved.path, line, {
+      ...(editorCommand ? { editorCommand } : {}),
+    });
+    return ok({ ok: true, path: resolved.path, mode: opened.mode, ...(line !== undefined ? { line } : {}) });
   } catch (error) {
     throw openFailed(error, resolved.path);
   }
@@ -634,6 +780,24 @@ async function search(workspace: Workspace, query: string): Promise<ApiResult> {
   const matchQuery = buildMatchQuery(trimmed);
   if (!matchQuery) return ok({ query: trimmed, hits: [] });
 
-  const matches = await workspace.store.searchPages(matchQuery);
-  return ok({ query: trimmed, hits: toHits(matches, trimmed) });
+  // 1) 精确短语 AND；2) 无结果且是英文单词时试前缀通配（red → Redis）；
+  // 3) 仍无结果且是多词时降级为 OR 匹配。合并去重后按标题命中优先排序。
+  const merged = new Map<string, { pageKey: string; path: string; raw: string; score: number }>();
+  const tryCollect = async (expression: string | null) => {
+    if (!expression) return;
+    for (const hit of await workspace.store.searchPages(expression)) {
+      const existing = merged.get(hit.pageKey);
+      if (!existing || hit.score < existing.score) merged.set(hit.pageKey, hit);
+    }
+  };
+  await tryCollect(matchQuery);
+  if (merged.size === 0) await tryCollect(buildPrefixMatchQuery(trimmed));
+  if (merged.size === 0) await tryCollect(buildFallbackOrQuery(trimmed));
+
+  const ranked = rankWithTitleBoost([...merged.values()], trimmed).slice(0, 50);
+  const hits = toHits(ranked, trimmed).map((hit) => ({
+    ...hit,
+    titleMatch: ranked.find((item) => item.pageKey === hit.pageKey)?.titleMatch ?? false,
+  }));
+  return ok({ query: trimmed, hits });
 }

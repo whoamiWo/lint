@@ -8,7 +8,7 @@ import type { Workspace } from './workspace.js';
 
 const execFileAsync = promisify(execFile);
 
-export type OpenTarget = 'wiki' | 'sources' | 'page';
+export type OpenTarget = 'wiki' | 'sources' | 'page' | 'source';
 
 export type OpenResult = { ok: true; path: string } | { ok: false; reason: string };
 
@@ -23,12 +23,25 @@ const CONTROL_CHARS = /[\u0000-\u001f]/;
  * 白名单打开：只接受已知 target，由服务端自行解析路径。
  * 不接受任意路径或命令字符串，避免本地服务被用作命令执行入口。
  */
-export function resolveOpenTarget(workspace: Workspace, target: OpenTarget, pageKey?: string): OpenResult {
+export function resolveOpenTarget(
+  workspace: Workspace,
+  target: OpenTarget,
+  pageKey?: string,
+  sourcePath?: string,
+): OpenResult {
   let path: string;
   if (target === 'wiki') {
     path = workspace.wikiDir;
   } else if (target === 'sources') {
     path = workspace.sourcesDir;
+  } else if (target === 'source') {
+    // 打开某一条来源文件本身：由服务端限定在 sourcesDir 内，拒绝绝对路径、盘符与 .. 穿越。
+    if (!sourcePath || sourcePath.trim().length === 0) return { ok: false, reason: '缺少来源文件路径。' };
+    if (CONTROL_CHARS.test(sourcePath) || sourcePath.includes('..') || sourcePath.includes('\\') ||
+        sourcePath.startsWith('/') || /^[A-Za-z]:/.test(sourcePath)) {
+      return { ok: false, reason: '来源路径不合法。' };
+    }
+    path = resolve(workspace.sourcesDir, sourcePath);
   } else if (target === 'page') {
     if (!pageKey || pageKey.trim().length === 0) return { ok: false, reason: '缺少页面标识。' };
     if (CONTROL_CHARS.test(pageKey)) return { ok: false, reason: '页面标识不合法。' };
@@ -46,6 +59,12 @@ export function resolveOpenTarget(workspace: Workspace, target: OpenTarget, page
   return { ok: true, path };
 }
 
+/** 行号仅用于拼进编辑器的 argv 参数（或回退提示），绝不拼进 shell 字符串。 */
+export function normalizeOpenLine(line: unknown): number | undefined {
+  if (typeof line !== 'number' || !Number.isInteger(line) || line < 1 || line > 1_000_000) return undefined;
+  return line;
+}
+
 /**
  * 按平台选择打开方式。
  *
@@ -61,6 +80,51 @@ export function openCommandFor(path: string, platform = process.platform): OpenC
 }
 
 export type ExecFn = (command: string, args: readonly string[]) => Promise<void>;
+
+/**
+ * 常用编辑器（VS Code / Cursor / VSCodium）支持 `--goto file:line` 定位到行。
+ * 找不到这类命令或用户未配置时回退 openExternally（系统默认程序打开该文件），
+ * 由界面同时给出 `来源路径:行号` 方便手动跳转。
+ * 自定义 editorCommand 只允许已知可执行名（不含空格/路径分隔符/引号），通过 execFile 传数组参数，不经 shell。
+ */
+const EDITOR_GOTO: Record<string, (file: string, line?: number) => string[]> = {
+  code: (file, line) => (line ? ['--goto', `${file}:${line}`] : [file]),
+  'code-insiders': (file, line) => (line ? ['--goto', `${file}:${line}`] : [file]),
+  cursor: (file, line) => (line ? ['--goto', `${file}:${line}`] : [file]),
+  codium: (file, line) => (line ? ['--goto', `${file}:${line}`] : [file]),
+};
+
+export function editorGotoCommand(
+  editorCommand: string | undefined,
+  path: string,
+  line?: number,
+): OpenCommand | null {
+  if (!editorCommand) return null;
+  const trimmed = editorCommand.trim();
+  if (!/^[A-Za-z][A-Za-z0-9._-]*$/.test(trimmed)) return null;
+  const builder = EDITOR_GOTO[trimmed.toLowerCase()];
+  if (!builder) return null;
+  return { command: trimmed, args: builder(path, line) };
+}
+
+export async function openAtLine(
+  path: string,
+  line: number | undefined,
+  options: OpenExternallyOptions & { editorCommand?: string } = {},
+): Promise<{ mode: 'line' | 'file'; line?: number }> {
+  const goto = editorGotoCommand(options.editorCommand, path, line);
+  if (goto) {
+    const exec: ExecFn = options.exec ?? ((cmd, cmdArgs) => execFileAsync(cmd, [...cmdArgs]).then(() => undefined));
+    try {
+      await exec(goto.command, goto.args);
+      return { mode: line ? 'line' : 'file', ...(line ? { line } : {}) };
+    } catch {
+      // 编辑器 CLI 不在 PATH 时静默回退到系统默认打开器，不让用户卡在报错里。
+    }
+  }
+  await openExternally(path, options);
+  return { mode: 'file' };
+}
 
 export interface OpenExternallyOptions {
   platform?: NodeJS.Platform;
@@ -94,6 +158,25 @@ function powershellInvoke(path: string): string {
   return `Invoke-Item -LiteralPath '${path.replaceAll("'", "''")}'`;
 }
 
+/**
+ * PowerShell 的完整路径：绿色包用户双击运行时 PATH 可能不含 System32，
+ * 直接用绝对路径更稳；windir 缺失时退回系统默认位置。
+ */
+export function powershellExecutable(windir = process.env.windir ?? process.env.SystemRoot): string {
+  const base = windir && windir.trim().length > 0 ? windir : 'C:\\Windows';
+  return `${base.replace(/[\\/]+$/, '')}\\System32\\WindowsPowerShell\\v1.0\\powershell.exe`;
+}
+
+/**
+ * explorer.exe 在以下情形会返回非 1 退出码、甚至空退码但窗口没开出来：
+ * 把文件夹扩展关联改给第三方工具、安全软件拦截 explorer 直起等。
+ * 因此除 code===1 外，一律继续走 Shell.Application COM（Open 走资源管理器默认关联）再试一次，
+ * 都失败才报 OPEN_FAILED。
+ */
+export function shellOpenScript(path: string): string {
+  return `(New-Object -ComObject Shell.Application).Open('${path.replaceAll("'", "''")}')`;
+}
+
 export async function openExternally(path: string, options: OpenExternallyOptions = {}): Promise<void> {
   const platform = options.platform ?? process.platform;
   const { command, args } = openCommandFor(path, platform);
@@ -103,12 +186,19 @@ export async function openExternally(path: string, options: OpenExternallyOption
   } catch (error) {
     if (platform === 'win32' && isExitCodeOne(error)) return;
     if (platform === 'win32') {
+      const shellError: unknown = error;
       try {
-        await exec('powershell.exe', ['-NoProfile', '-Command', powershellInvoke(path)]);
+        await exec(powershellExecutable(), ['-NoProfile', '-Command', powershellInvoke(path)]);
         return;
       } catch {
-        // 保留 explorer.exe 的原始错误：它更可能是用户环境下真正缺失的东西。
-        throw error;
+        // 再试 Shell.Application.Open（对扩展名/文件夹关联被第三方接管的机器更可靠）。
+      }
+      try {
+        await exec(powershellExecutable(), ['-NoProfile', '-STA', '-Command', shellOpenScript(path)]);
+        return;
+      } catch {
+        // 全部回退都失败时保留 explorer.exe 原始错误，方便诊断环境问题。
+        throw shellError;
       }
     }
     throw error;

@@ -65,12 +65,14 @@ function json(response: import('node:http').ServerResponse, status: number, body
 
 /** POST 体上限：界面的所有写操作都是小型 JSON，1 MiB 绰绰有余。 */
 const MAX_BODY_BYTES = 1024 * 1024;
+// PDF 导入接口（base64 编码约放大 4/3）单独放宽到 24 MiB，其余接口仍保持 1 MiB。
+const MAX_PDF_IMPORT_BODY_BYTES = 24 * 1024 * 1024;
 
 type BodyResult =
   | { ok: true; value: unknown }
   | { ok: false; reason: 'too-large' | 'invalid-json' };
 
-async function readBody(request: import('node:http').IncomingMessage): Promise<BodyResult> {
+async function readBody(request: import('node:http').IncomingMessage, limitBytes = MAX_BODY_BYTES): Promise<BodyResult> {
   const chunks: Buffer[] = [];
   let total = 0;
   // Content-Length 缺失时可使用分块传输；未发送首字节会让 for-await 永久等待。
@@ -79,7 +81,7 @@ async function readBody(request: import('node:http').IncomingMessage): Promise<B
   try {
     for await (const chunk of request) {
     total += (chunk as Buffer).length;
-    if (total > MAX_BODY_BYTES) {
+    if (total > limitBytes) {
       // 不再等待攻击者可能永不结束的剩余正文；响应发送后关闭连接。
       return { ok: false, reason: 'too-large' };
     }
@@ -188,7 +190,8 @@ export function createRequestHandler(options: RequestHandlerOptions) {
 
     try {
       const declaredLength = Number(request.headers['content-length']);
-      if (Number.isFinite(declaredLength) && declaredLength > MAX_BODY_BYTES) {
+      const bodyLimit = url.pathname === '/api/import/pdf' ? MAX_PDF_IMPORT_BODY_BYTES : MAX_BODY_BYTES;
+      if (Number.isFinite(declaredLength) && declaredLength > bodyLimit) {
         json(response, ERROR_HTTP_STATUS.PAYLOAD_TOO_LARGE, {
           code: 'PAYLOAD_TOO_LARGE',
           message: '这次请求的内容太大，已停止处理。',
@@ -204,7 +207,7 @@ export function createRequestHandler(options: RequestHandlerOptions) {
         return;
       }
       const bodyResult = request.method === 'POST'
-        ? await readBody(request)
+        ? await readBody(request, bodyLimit)
         : { ok: true as const, value: {} };
       if (!bodyResult.ok) {
         if (bodyResult.reason === 'too-large') {

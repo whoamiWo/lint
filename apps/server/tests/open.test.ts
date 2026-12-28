@@ -129,7 +129,10 @@ describe('打开系统窗口的容错', () => {
       if (command === 'explorer.exe') throw Object.assign(new Error('spawn explorer.exe ENOENT'), { code: 'ENOENT' });
     };
     await openExternally('C:/wiki', { platform: 'win32', exec });
-    expect(calls.map((call) => call.command)).toEqual(['explorer.exe', 'powershell.exe']);
+    expect(calls.map((call) => call.command)).toEqual([
+      'explorer.exe',
+      expect.stringMatching(/powershell\.exe$/i),
+    ]);
     // 命令与路径必须在同一条 argv 里（PowerShell 会拼接 -Command 后的参数），
     // 且路径被单引号包裹。只断言「args 包含路径」无法防止拼接问题回归。
     expect(calls[1]?.args).toEqual(['-NoProfile', '-Command', "Invoke-Item -LiteralPath 'C:/wiki'"]);
@@ -152,6 +155,20 @@ describe('打开系统窗口的容错', () => {
       throw Object.assign(new Error(`${command} 失败`), { code: 'ENOENT' });
     };
     await expect(openExternally('C:/wiki', { platform: 'win32', exec })).rejects.toThrow('explorer.exe 失败');
+  });
+
+  it('explorer 与 Invoke-Item 都失败时仍会用 Shell.Application 兜底，并返回成功', async () => {
+    const calls: Array<{ command: string; args: readonly string[] }> = [];
+    const exec = async (command: string, args: readonly string[]) => {
+      calls.push({ command, args });
+      if (calls.length < 3) throw Object.assign(new Error('exit 2'), { code: 2 });
+    };
+    await openExternally("C:/O'Brien wiki", { platform: 'win32', exec });
+    expect(calls).toHaveLength(3);
+    expect(calls[2]?.args).toEqual([
+      '-NoProfile', '-STA', '-Command',
+      "(New-Object -ComObject Shell.Application).Open('C:/O''Brien wiki')",
+    ]);
   });
 
   it('非 Windows 平台不做回退', async () => {
@@ -189,7 +206,7 @@ describe('PowerShell 回退的路径传递', () => {
 
     await openExternally('C:/my wiki', { platform: 'win32', exec });
 
-    expect(calls[1]?.command).toBe('powershell.exe');
+    expect(calls[1]?.command).toMatch(/powershell\.exe$/i);
     expect(calls[1]?.args).toEqual(['-NoProfile', '-Command', "Invoke-Item -LiteralPath 'C:/my wiki'"]);
   });
 
