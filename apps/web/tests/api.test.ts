@@ -106,6 +106,19 @@ describe('Web API 客户端', () => {
     expect(JSON.parse(String(calls[0]?.init.body))).toEqual({ decision: 'mute', note: '稍后再看' });
   });
 
+  it('新增的首页接口指向正确路由与方法', async () => {
+    const calls = mockFetch({ body: { ok: true } });
+    const api = createApi({ token: 't' });
+    await api.pages();
+    await api.scan();
+    await api.loadSample();
+    expect(calls.map((item) => `${item.init.method ?? 'GET'} ${item.url}`)).toEqual([
+      'GET /api/pages',
+      'POST /api/scan',
+      'POST /api/sample',
+    ]);
+  });
+
   it('应用变更显式携带确认标记', async () => {
     const calls = mockFetch({ body: {} });
     const api = createApi({ token: 't' });
@@ -166,5 +179,24 @@ describe('搜索高亮词与 MATCH 清洗一致（S7.45）', () => {
     const { highlightTerms } = await import('../src/search-tokenize');
     expect(highlightTerms('node.js')).toEqual(['node', 'js']);
     expect(highlightTerms('"缓存"*')).toEqual(['缓存']);
+  });
+});
+
+describe('批量裁决与撤销 API', () => {
+  it('调用对应端点并传 JSON body', async () => {
+    const calls = mockFetch({ body: { ok: true, processed: 1, skipped: 0, undoneFiles: ['a.md'], available: true } });
+    const api = createApi({ token: 't' });
+    await api.batchAdjudicate(['i1'], 'mute', '不需要');
+    await api.undoStatus();
+    await api.undo();
+    await api.open({ target: 'source', sourcePath: 'note.md', line: 4 });
+    expect(calls.map((call) => `${call.init.method ?? 'GET'} ${call.url}`)).toEqual([
+      'POST /api/issues/batch',
+      'GET /api/undo',
+      'POST /api/undo',
+      'POST /api/open',
+    ]);
+    expect(JSON.parse(String(calls[0]?.init.body))).toEqual({ issueIds: ['i1'], decision: 'mute', note: '不需要' });
+    expect(JSON.parse(String(calls[3]?.init.body))).toEqual({ target: 'source', sourcePath: 'note.md', line: 4 });
   });
 });

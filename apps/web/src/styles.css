@@ -3,6 +3,7 @@
 @tailwind utilities;
 
 :root {
-  color-scheme: light dark;
+  /* 界面目前只有浅色配色；让原生控件和页面背景与之保持一致。 */
+  color-scheme: light;
   font-family: ui-sans-serif, system-ui, -apple-system, 'Segoe UI', 'Microsoft YaHei', sans-serif;
 }

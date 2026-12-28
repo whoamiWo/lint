@@ -92,6 +92,9 @@ export function SearchPanel({
                     onClick={() => onOpen(hit.pageKey)}
                   >
                     {hit.pageKey} · {hit.path}
+                    {hit.titleMatch ? (
+                      <span className="ml-2 rounded bg-blue-50 px-1.5 py-0.5 text-[10px] text-blue-700">标题命中</span>
+                    ) : null}
                   </button>
                   <p className="mt-1 line-clamp-2 text-[11px] text-slate-600">
                     <HighlightText text={hit.snippet} needles={queryNeedles(searchedQuery)} />

@@ -29,7 +29,14 @@ function detailOf(details: Record<string, unknown> | undefined): string | undefi
   if (!isRecord(details)) return undefined;
 
   // 打开系统窗口失败：给出可手动打开的路径。
-  if (typeof details.path === 'string' && details.path.length > 0) return details.path;
+  if (typeof details.path === 'string' && details.path.length > 0) {
+    return typeof details.reason === 'string' && details.reason.length > 0
+      ? `${details.reason}（${details.path}）`
+      : details.path;
+  }
+
+  // 撤销/回退保护等原因：服务端把中文原因放在 details.reason，界面不应吞掉。
+  if (typeof details.reason === 'string' && details.reason.length > 0) return details.reason;
 
   // 计划失效：告诉用户到底是哪几个文件变了，否则只能逐个翻。
   if (Array.isArray(details.files)) {

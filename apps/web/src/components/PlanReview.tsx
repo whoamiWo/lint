@@ -1,3 +1,7 @@
+import { useState } from 'react';
+import { blockActionLabel, pageActionLabel, pageReasonLabel, skippedReasonLabel } from '../plan-view';
+import { blockChangeSummary, buildDiffPreview } from '../plan-diff';
+
 export interface PlanBlockView {
   blockKey: string;
   action: string;
@@ -11,8 +15,6 @@ export interface PlanPageView {
   blocks: PlanBlockView[];
 }
 
-import { blockActionLabel, pageActionLabel, pageReasonLabel, skippedReasonLabel } from '../plan-view';
-
 export interface PlanView {
   pages: PlanPageView[];
   skipped: Array<{ path: string; reason: string }>;
@@ -20,6 +22,45 @@ export interface PlanView {
   estimate: { estimatedTokens: number; estimatedCostUsd: number | null; requiresConfirmation: boolean };
   /** 生成时的提醒：条目被截断、来源已删除但页面保留、多来源合并。 */
   warnings?: string[];
+}
+
+function DiffBody({ block }: { block: PlanBlockView }) {
+  const [expanded, setExpanded] = useState(false);
+  const preview = buildDiffPreview(block.diff.rows);
+  const rows: Array<{ kind: string; text: string; omitted?: number }> = expanded ? block.diff.rows : preview.rows;
+  return (
+    <div className="mt-2">
+      <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-600">
+        <span>
+          {block.blockKey} · {blockActionLabel(block.action)} · {blockChangeSummary(block.action, block.diff.added, block.diff.removed)}
+        </span>
+        {preview.hasMore && (
+          <button
+            type="button"
+            className="text-xs text-emerald-700 hover:underline"
+            onClick={() => setExpanded((value) => !value)}
+          >
+            {expanded ? '收起未改动段落' : `展开完整改动（含未变化的 ${preview.omittedTotal} 行）`}
+          </button>
+        )}
+      </div>
+      <pre className="mt-1 max-h-64 overflow-auto rounded bg-slate-50 p-2 text-[11px] leading-relaxed">
+        {rows.map((row, index) =>
+          row.kind === 'omitted' ? (
+            <div key={`omit-${index}`} className="text-slate-400">… 省略未改动的 {row.omitted} 行 …</div>
+          ) : (
+            <div
+              key={`${block.blockKey}-${index}`}
+              className={row.kind === 'add' ? 'text-emerald-700' : row.kind === 'remove' ? 'text-red-600' : 'text-slate-500'}
+            >
+              {row.kind === 'add' ? '+ ' : row.kind === 'remove' ? '- ' : '  '}
+              {row.text}
+            </div>
+          ),
+        )}
+      </pre>
+    </div>
+  );
 }
 
 export function PlanReview({ plan, onApply, busy }: { plan: PlanView; onApply: () => void; busy: boolean }) {
@@ -87,22 +128,7 @@ export function PlanReview({ plan, onApply, busy }: { plan: PlanView; onApply: (
             </div>
             {page.reason && <p className="mt-1 text-xs text-amber-700">{pageReasonLabel(page.reason)}</p>}
             {page.blocks.filter((block) => block.action !== 'noop').map((block) => (
-              <div key={block.blockKey} className="mt-2">
-                <p className="text-xs text-slate-600">
-                  {block.blockKey} · {blockActionLabel(block.action)} · +{block.diff.added}/-{block.diff.removed} 行
-                </p>
-                <pre className="mt-1 max-h-40 overflow-auto rounded bg-slate-50 p-2 text-[11px] leading-relaxed">
-                  {block.diff.rows.map((row, index) => (
-                    <div
-                      key={`${block.blockKey}-${index}`}
-                      className={row.kind === 'add' ? 'text-emerald-700' : row.kind === 'remove' ? 'text-red-600' : 'text-slate-500'}
-                    >
-                      {row.kind === 'add' ? '+ ' : row.kind === 'remove' ? '- ' : '  '}
-                      {row.text}
-                    </div>
-                  ))}
-                </pre>
-              </div>
+              <DiffBody key={block.blockKey} block={block} />
             ))}
           </article>
         ))}

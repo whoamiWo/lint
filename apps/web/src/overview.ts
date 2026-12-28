@@ -1,4 +1,4 @@
-import type { createApi } from './api';
+import type { createApi, PageSummary } from './api';
 
 type Api = ReturnType<typeof createApi>;
 
@@ -16,6 +16,7 @@ export interface OverviewBundle {
   claims: unknown[];
   conflicts: unknown[];
   recovery: Array<Record<string, unknown>>;
+  pages: PageSummary[];
   /** 拉取失败的区块（中文标签）；首页据此提示「只有这几块暂时不可用」。 */
   sectionErrors: string[];
 }
@@ -33,13 +34,14 @@ export interface OverviewBundle {
 export async function loadOverview(api: Api): Promise<OverviewBundle> {
   const status = await api.status();
   if (status.needsInit === true) {
-    return { status, needsInit: true, issues: [], claims: [], conflicts: [], recovery: [], sectionErrors: [] };
+    return { status, needsInit: true, issues: [], claims: [], conflicts: [], recovery: [], pages: [], sectionErrors: [] };
   }
-  const [issues, recovery, claims, conflicts] = await Promise.allSettled([
+  const [issues, recovery, claims, conflicts, pages] = await Promise.allSettled([
     api.issues(),
     api.recovery(),
     api.claims(),
     api.conflicts(),
+    api.pages(),
   ]);
   const sectionErrors: string[] = [];
   const pick = <T>(result: PromiseSettledResult<T>, label: string, fallback: T): T => {
@@ -54,6 +56,7 @@ export async function loadOverview(api: Api): Promise<OverviewBundle> {
     recovery: pick(recovery, '运行记录', { reports: [] }).reports,
     claims: pick(claims, '候选结论', [] as unknown[]),
     conflicts: pick(conflicts, '矛盾结论', { conflicts: [] }).conflicts,
+    pages: pick(pages, '页面列表', { pages: [] as PageSummary[] }).pages,
     sectionErrors,
   };
 }

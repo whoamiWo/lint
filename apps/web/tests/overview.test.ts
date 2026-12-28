@@ -25,6 +25,10 @@ function stubApi(overrides: Record<string, unknown>) {
       calls.push('conflicts');
       return { conflicts: [{ conflictKey: 'k1' }] };
     },
+    pages: async () => {
+      calls.push('pages');
+      return { pages: [{ pageKey: 'cache', path: 'cache.md' }] };
+    },
   };
   const merged: Record<string, unknown> = { ...base, ...overrides };
   // 覆盖项也要记录调用，否则调用序列断言不真实。
@@ -91,7 +95,8 @@ describe('首页数据加载', () => {
     expect(bundle.claims).toEqual([{ claimKey: 'c1' }]);
     expect(bundle.conflicts).toEqual([{ conflictKey: 'k1' }]);
     expect(bundle.recovery).toEqual([{ runId: 'r1' }]);
-    expect(calls).toEqual(['status', 'issues', 'recovery', 'claims', 'conflicts']);
+    expect(bundle.pages).toEqual([{ pageKey: 'cache', path: 'cache.md' }]);
+    expect(calls).toEqual(['status', 'issues', 'recovery', 'claims', 'conflicts', 'pages']);
     expect(bundle.sectionErrors).toEqual([]);
   });
 });

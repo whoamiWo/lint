@@ -25,6 +25,7 @@ export interface SearchHit {
   path: string;
   snippet: string;
   score: number;
+  titleMatch?: boolean;
 }
 
 export interface ConflictView {
@@ -42,6 +43,12 @@ export interface ConflictView {
     provider: string;
     object: string;
   }>;
+}
+
+export interface PageSummary {
+  pageKey: string;
+  path: string;
+  updatedAt: string;
 }
 
 export interface ClaimView {
@@ -92,13 +99,36 @@ export function createApi(options: ApiClientOptions) {
     initWorkspace: (body: unknown) => request<Record<string, unknown>>('/api/workspace/init', { method: 'POST', body: JSON.stringify(body) }),
     recovery: () => request<{ reports: Array<Record<string, unknown>> }>('/api/recovery'),
     recover: (runId: string) => request<Record<string, unknown>>(`/api/recovery/${encodeURIComponent(runId)}/recover`, { method: 'POST', body: JSON.stringify({}) }),
-    open: (body: unknown) => request<Record<string, unknown>>('/api/open', { method: 'POST', body: JSON.stringify(body) }),
+    open: (body: { target: 'wiki' | 'sources' | 'page' | 'source'; pageKey?: string; sourcePath?: string; line?: number }) =>
+      request<{ ok: boolean; path: string; mode?: 'line' | 'file'; line?: number }>('/api/open', { method: 'POST', body: JSON.stringify(body) }),
+    batchAdjudicate: (issueIds: string[], decision: 'accept' | 'mute' | 'defer', note = '') =>
+      request<{ ok: boolean; processed: number; skipped: number }>('/api/issues/batch', {
+        method: 'POST',
+        body: JSON.stringify({ issueIds, decision, note }),
+      }),
+    undoStatus: () => request<{ available: boolean; snapshotId: string | null; createdAt: string | null; files: string[] }>('/api/undo'),
+    undo: () => request<{ ok: boolean; undoneFiles: string[] }>('/api/undo', { method: 'POST', body: JSON.stringify({}) }),
     preview: () => request<{ planId: string; plan: Record<string, unknown> }>('/api/preview', { method: 'POST' }),
     apply: (planId: string) => request<Record<string, unknown>>(`/api/plans/${encodeURIComponent(planId)}/apply`, {
       method: 'POST',
       body: JSON.stringify({ confirm: true }),
     }),
     issues: () => request<{ issues: Array<Record<string, unknown>> }>('/api/issues'),
+    pages: () => request<{ pages: PageSummary[] }>('/api/pages'),
+    graph: () =>
+      request<{
+        nodes: Array<{ pageKey: string; path: string; inDegree: number; outDegree: number }>;
+        edges: Array<{ from: string; to: string }>;
+      }>('/api/graph'),
+    scan: () => request<{ ok: boolean; scanned: number; added: number; modified: number; deleted: number }>('/api/scan', { method: 'POST' }),
+    loadSample: () => request<{ ok: boolean; created: string[]; skipped: string[] }>('/api/sample', { method: 'POST' }),
+    importPdf: (files: Array<{ name: string; dataBase64: string }>, parser?: 'builtin' | 'mineru') =>
+      request<{
+        ok: boolean;
+        imported: number;
+        failed: number;
+        results: Array<{ file: string; ok: boolean; outputPath?: string; pages?: number; reason?: string }>;
+      }>('/api/import/pdf', { method: 'POST', body: JSON.stringify({ files, ...(parser ? { parser } : {}) }) }),
     page: (pageKey: string) => request<Record<string, unknown>>(`/api/pages/${encodeURIComponent(pageKey)}`),
     adjudicate: (issueId: string, decision: string, note = '') => request<Record<string, unknown>>(`/api/issues/${encodeURIComponent(issueId)}/adjudicate`, {
       method: 'POST',

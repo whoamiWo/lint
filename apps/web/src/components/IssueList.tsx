@@ -1,4 +1,7 @@
+import { useState } from 'react';
 import { visibleEvidence } from '../issue-evidence';
+import { issueKindLabel } from '../issue-labels';
+import { BATCH_DECISION_LABEL, type BatchDecision } from '../issue-batch';
 
 export interface IssueView {
   id: string;
@@ -20,37 +23,114 @@ const styles = {
   info: 'border-slate-200 bg-slate-50 text-slate-700',
 };
 
-export function IssueList({ issues, onSelect }: { issues: IssueView[]; onSelect: (issue: IssueView) => void }) {
+export function IssueList({
+  issues,
+  onSelect,
+  selectedIds,
+  onToggle,
+  onToggleAll,
+  onBatch,
+  activeIndex = -1,
+  busy = false,
+}: {
+  issues: IssueView[];
+  onSelect: (issue: IssueView) => void;
+  selectedIds?: string[];
+  onToggle?: (id: string) => void;
+  onToggleAll?: (checked: boolean) => void;
+  onBatch?: (decision: BatchDecision) => void;
+  activeIndex?: number;
+  busy?: boolean;
+}) {
+  const [confirming, setConfirming] = useState<BatchDecision | null>(null);
+  const checked = selectedIds ?? [];
+  const allChecked = issues.length > 0 && checked.length === issues.length;
+  const batchEnabled = Boolean(onToggle && onBatch);
+
   return (
     <section className="rounded-lg border border-slate-200 p-4">
-      <h2 className="text-sm font-semibold">待处理问题</h2>
+      <div className="flex items-center justify-between">
+        <h2 className="text-sm font-semibold">待处理问题</h2>
+        {issues.length > 0 && <span className="text-xs text-slate-500">{issues.length} 条</span>}
+      </div>
+
+      {batchEnabled && issues.length > 0 && (
+        <div className="mt-2 space-y-2 rounded bg-slate-50 p-2 text-xs">
+          <label className="flex items-center gap-2 text-slate-600">
+            <input
+              type="checkbox"
+              checked={allChecked}
+              onChange={(event) => onToggleAll?.(event.target.checked)}
+            />
+            全选本页（已选 {checked.length} 条）
+          </label>
+          <div className="flex flex-wrap gap-1.5">
+            {(['accept', 'mute', 'defer'] as BatchDecision[]).map((decision) => (
+              <button
+                key={decision}
+                type="button"
+                disabled={busy || checked.length === 0}
+                className="rounded border border-slate-300 bg-white px-2 py-1 disabled:opacity-40"
+                onClick={() => {
+                  if (confirming === decision) {
+                    setConfirming(null);
+                    onBatch?.(decision);
+                  } else {
+                    setConfirming(decision);
+                  }
+                }}
+              >
+                {confirming === decision ? `确认「${BATCH_DECISION_LABEL[decision]}」？` : BATCH_DECISION_LABEL[decision]}
+              </button>
+            ))}
+          </div>
+          {confirming !== null && (
+            <p className="text-[11px] text-slate-500">再点一次刚才的按钮执行；点击别处或处理其他问题后自动取消确认。</p>
+          )}
+        </div>
+      )}
+
       <div className="mt-3 space-y-2">
         {issues.length === 0 && <p className="text-sm text-slate-500">没有待处理问题。</p>}
-        {issues.map((issue) => (
-          <button
-            type="button"
+        {issues.map((issue, index) => (
+          <div
             key={issue.id}
-            onClick={() => onSelect(issue)}
-            className={`block w-full rounded border p-3 text-left ${styles[issue.severity]}`}
+            className={`rounded border ${styles[issue.severity]} ${activeIndex === index ? 'ring-2 ring-slate-500' : ''}`}
           >
-            <div className="flex items-center justify-between text-xs">
-              <span className="font-medium">{labels[issue.severity]} · {issue.ruleId}</span>
-              <span>{issue.pageKey}{issue.blockKey ? ` · ${issue.blockKey}` : ''}:{issue.line}</span>
+            <div className="flex items-start gap-2 p-3">
+              {batchEnabled && (
+                <input
+                  type="checkbox"
+                  className="mt-0.5"
+                  aria-label={`选择：${issue.message}`}
+                  checked={checked.includes(issue.id)}
+                  onChange={() => onToggle?.(issue.id)}
+                />
+              )}
+              <button type="button" onClick={() => onSelect(issue)} className="min-w-0 flex-1 text-left">
+                <div className="flex items-center justify-between gap-2 text-xs">
+                  <span className="font-medium">{labels[issue.severity]} · {issueKindLabel(issue.ruleId)}</span>
+                  <span className="shrink-0">{issue.pageKey}{issue.blockKey ? ` · ${issue.blockKey}` : ''}:{issue.line}</span>
+                </div>
+                <p className="mt-1 text-sm">{issue.message}</p>
+                {(() => {
+                  const evidence = visibleEvidence(issue);
+                  if (!evidence) return null;
+                  return (
+                    <p className="mt-1 break-words rounded bg-white/60 px-1.5 py-1 text-xs font-mono">
+                      {evidence.text}
+                    </p>
+                  );
+                })()}
+                <p className="mt-1 text-xs opacity-80">{issue.hint}</p>
+              </button>
             </div>
-            <p className="mt-1 text-sm">{issue.message}</p>
-            {(() => {
-              const evidence = visibleEvidence(issue);
-              if (!evidence) return null;
-              return (
-                <p className="mt-1 break-words rounded bg-white/60 px-1.5 py-1 text-xs font-mono">
-                  {evidence.text}
-                </p>
-              );
-            })()}
-            <p className="mt-1 text-xs opacity-80">{issue.hint}</p>
-          </button>
+          </div>
         ))}
       </div>
+      {issues.length > 0 && (
+        <p className="mt-3 text-[11px] text-slate-400">快捷键：j / ↓ 下一条，k / ↑ 上一条，x 勾选，Enter 打开详情。</p>
+      )}
     </section>
   );
 }

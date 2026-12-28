@@ -33,15 +33,28 @@ export interface PageView {
   issues?: PageIssueView[];
 }
 
+export interface LinkGraphView {
+  nodes: Array<{ pageKey: string; path: string; inDegree: number; outDegree: number }>;
+  edges: Array<{ from: string; to: string }>;
+}
+
 export function PageDetail({
   page,
   onClose,
   onOpenSources,
+  onOpenSource,
+  graph,
+  onOpenPage,
 }: {
   page: PageView;
   onClose: () => void;
   onOpenSources?: () => void;
+  onOpenSource?: (sourcePath: string, line?: number) => void;
+  graph?: LinkGraphView | null;
+  onOpenPage?: (pageKey: string) => void;
 }) {
+  const outgoing = graph ? [...new Set(graph.edges.filter((e) => e.from === page.pageKey).map((e) => e.to))] : [];
+  const incoming = graph ? [...new Set(graph.edges.filter((e) => e.to === page.pageKey).map((e) => e.from))] : [];
   return (
     <section className="rounded-lg border border-slate-200 p-4">
       <div className="flex items-start justify-between">
@@ -86,7 +99,21 @@ export function PageDetail({
           <ul className="mt-1 space-y-1">
             {page.sources.length === 0 && <li className="text-slate-500">未记录来源</li>}
             {page.sources.map((source) => (
-              <li key={source.path}>{source.title ?? source.path}</li>
+              <li key={source.path}>
+                {onOpenSource ? (
+                  <button
+                    type="button"
+                    className="text-left text-emerald-700 hover:underline"
+                    onClick={() => onOpenSource(source.path)}
+                    title="在编辑器中打开这篇来源"
+                  >
+                    {source.title ?? source.path}
+                  </button>
+                ) : (
+                  source.title ?? source.path
+                )}
+                {onOpenSource && <span className="ml-1 break-all text-[11px] text-slate-400">{source.path}</span>}
+              </li>
             ))}
           </ul>
         </div>
@@ -105,7 +132,18 @@ export function PageDetail({
           <ul className="mt-2 space-y-1 text-xs text-slate-600">
             {page.claims.map((claim, index) => (
               <li key={`${claim.sourcePath}:${claim.startLine}:${index}`}>
-                {claim.text}（来源：{claim.sourcePath}:{claim.startLine}）
+                {claim.text}{' '}
+                {onOpenSource ? (
+                  <button
+                    type="button"
+                    className="text-emerald-700 hover:underline"
+                    onClick={() => onOpenSource(claim.sourcePath, claim.startLine)}
+                  >
+                    （来源：{claim.sourcePath}:{claim.startLine}）
+                  </button>
+                ) : (
+                  <span>（来源：{claim.sourcePath}:{claim.startLine}）</span>
+                )}
               </li>
             ))}
           </ul>
@@ -152,6 +190,44 @@ export function PageDetail({
           </div>
         );
       })()}
+
+      {graph && (
+        <div className="mt-3 rounded bg-slate-50 p-2 text-xs text-slate-600">
+          <h3 className="font-medium text-slate-700">页面关联（链接图谱）</h3>
+          <p className="mt-1">链出 {outgoing.length} 个 · 被引用 {incoming.length} 个</p>
+          {incoming.length > 0 && (
+            <div className="mt-1 flex flex-wrap gap-1">
+              反向链接：
+              {incoming.map((key) => (
+                <button
+                  key={`in:${key}`}
+                  type="button"
+                  className="rounded bg-white px-2 py-0.5 text-blue-700 hover:underline"
+                  onClick={() => onOpenPage?.(key)}
+                >
+                  {key}
+                </button>
+              ))}
+            </div>
+          )}
+          {outgoing.length > 0 && (
+            <div className="mt-1 flex flex-wrap gap-1">
+              链向：
+              {outgoing.map((key) => (
+                <button
+                  key={`out:${key}`}
+                  type="button"
+                  className="rounded bg-white px-2 py-0.5 text-blue-700 hover:underline"
+                  onClick={() => onOpenPage?.(key)}
+                >
+                  {key}
+                </button>
+              ))}
+            </div>
+          )}
+          {incoming.length === 0 && outgoing.length === 0 && <p className="mt-1 text-slate-500">暂无与其他 Wiki 页面的内部链接。</p>}
+        </div>
+      )}
 
       <pre className="mt-3 max-h-80 overflow-auto rounded bg-slate-50 p-3 text-[11px] leading-relaxed">
         {page.content}

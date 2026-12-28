@@ -150,9 +150,10 @@ describe('IssueList', () => {
     expect(html).toContain('没有待处理问题');
   });
 
-  it('分级标签与规则名一起显示', () => {
+  it('分级标签与中文问题类型一起显示，不暴露规则 ID', () => {
     const html = render(<IssueList issues={[issue()]} onSelect={() => {}} />);
-    expect(html).toContain('需处理 · L0_ORPHAN_LINK');
+    expect(html).toContain('需处理 · 待检查项');
+    expect(html).not.toContain('L0_ORPHAN_LINK');
     expect(html).toContain('cache · entries:12');
     expect(html).toContain('修正链接或创建目标页面');
   });

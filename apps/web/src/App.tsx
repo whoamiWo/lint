@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
-import { ApiError, createApi, type ClaimView, type ConflictView } from './api';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { ApiError, createApi, type ClaimView, type ConflictView, type PageSummary } from './api';
 import { ClaimPanel } from './components/ClaimPanel';
 import { ConflictPanel } from './components/ConflictPanel';
 import { SearchPanel } from './components/SearchPanel';
@@ -7,12 +7,17 @@ import { AdjudicationPanel } from './components/AdjudicationPanel';
 import { SetupWizard, type SetupPayload } from './components/SetupWizard';
 import { RecoveryPanel, type RecoveryReportView } from './components/RecoveryPanel';
 import { IssueList, type IssueView } from './components/IssueList';
-import { PageDetail, type PageView } from './components/PageDetail';
+import { PageList } from './components/PageList';
+import { showEmptyWorkspaceGuide } from './page-nav';
+import { describeScanResult } from './source-status';
+import { PageDetail, type LinkGraphView, type PageView } from './components/PageDetail';
 import { PlanReview, type PlanView } from './components/PlanReview';
 import { StatusBar, type StatusSummary } from './components/StatusBar';
 import { loadOverview, overviewNotice } from './overview';
 import { applyOutcomeNotice } from './plan-view';
 import { describeFailure } from './error-phase';
+import { DiagnosticsPanel } from './components/DiagnosticsPanel';
+import { pruneSelection, shouldHandleIssueKey, stepActiveIndex, toggleIssueSelection, type BatchDecision } from './issue-batch';
 
 type Phase =
   | { kind: 'idle' }
@@ -31,8 +36,12 @@ export function App() {
   const [recovery, setRecovery] = useState<RecoveryReportView[]>([]);
   const [selectedIssue, setSelectedIssue] = useState<IssueView | null>(null);
   const [page, setPage] = useState<PageView | null>(null);
+  const [pages, setPages] = useState<PageSummary[]>([]);
   const [phase, setPhase] = useState<Phase>({ kind: 'idle' });
   const [notice, setNotice] = useState<string | null>(null);
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [activeIssueIndex, setActiveIssueIndex] = useState(-1);
+  const [undoAvailable, setUndoAvailable] = useState(false);
 
   const api = useMemo(() => createApi({ token }), [token]);
 
@@ -60,12 +69,18 @@ export function App() {
       setClaims([]);
       setConflicts([]);
       setRecovery([]);
+      setPages([]);
+      setUndoAvailable(false);
       return;
     }
-    setIssues((bundle.issues as unknown as IssueView[]).filter((issue) => issue.status === 'open'));
+    const openIssues = (bundle.issues as unknown as IssueView[]).filter((issue) => issue.status === 'open');
+    setIssues(openIssues);
+    setSelectedIds((current) => pruneSelection(current, openIssues.map((issue) => issue.id)));
+    void api.undoStatus().then((info) => setUndoAvailable(info.available)).catch(() => undefined);
     setClaims(bundle.claims as ClaimView[]);
     setConflicts(bundle.conflicts as ConflictView[]);
     setRecovery(bundle.recovery as unknown as RecoveryReportView[]);
+    setPages(bundle.pages);
     // 单个区块拉取失败时只提示那一块，其他区块照常展示。
     setNotice(overviewNotice(bundle.sectionErrors, operationNotice));
   }, [api]);
@@ -86,17 +101,109 @@ export function App() {
   }
 
   /** 打开页面（搜索结果、问题列表）时清掉另一侧详情：两者共用右栏，残留会把新内容挡住。 */
+  const [linkGraph, setLinkGraph] = useState<LinkGraphView | null>(null);
+
   async function openPage(pageKey: string) {
     setSelectedIssue(null);
-    setPage((await api.page(pageKey)) as unknown as PageView);
+    const [detail, graph] = await Promise.all([
+      api.page(pageKey) as Promise<unknown>,
+      api.graph().catch(() => null),
+    ]);
+    setPage(detail as PageView);
+    setLinkGraph(graph);
+  }
+
+  /** 一键示例：写入示例 Markdown（不覆盖已有同名文件），随后刷新并给出下一步提示。 */
+  async function loadSample() {
+    const result = await api.loadSample();
+    const created = result.created.length;
+    const skipped = result.skipped.length;
+    const message = created > 0
+      ? `已加入 ${created} 篇示例 Markdown${skipped > 0 ? `（另有 ${skipped} 篇同名文件已保留未动）` : ''}。接下来点「预览变更」查看会生成哪些页面，再点「应用变更」。`
+      : '示例文件已经在来源目录里了。点击「预览变更」查看会生成哪些页面。';
+    setPlan(null);
+    await refresh(message);
+  }
+
+  const pdfInputRef = useRef<HTMLInputElement>(null);
+
+  /** 检查来源目录变化（只读扫描，不覆盖修改哈希），有更新时提示去预览编译。 */
+  async function scanSources() {
+    const result = await api.scan();
+    await refresh(describeScanResult(result));
+  }
+
+  /** 导入 PDF：转为 sources/imported/*.md（不直接生成 Wiki），随后用户照常预览并应用。 */
+  const mineruPdfInputRef = useRef<HTMLInputElement>(null);
+  async function importPdfFiles(files: FileList | null, parser: 'builtin' | 'mineru' = 'builtin') {
+    if (!files || files.length === 0) return;
+    const payload: Array<{ name: string; dataBase64: string }> = [];
+    for (const file of Array.from(files)) {
+      const buffer = new Uint8Array(await file.arrayBuffer());
+      let binary = '';
+      for (let offset = 0; offset < buffer.length; offset += 0x8000) {
+        binary += String.fromCharCode(...buffer.subarray(offset, offset + 0x8000));
+      }
+      payload.push({ name: file.name, dataBase64: btoa(binary) });
+    }
+    const result = await api.importPdf(payload, parser);
+    const lines = result.results.map((item) => item.ok
+      ? `已导入 ${item.file}${item.pages ? `（${item.pages} 页）` : '（MinerU）'} → ${item.outputPath}`
+      : `${item.file} 未导入：${item.reason ?? '未知原因'}`);
+    setPlan(null);
+    await refresh(`${parser === 'mineru' ? '[MinerU] ' : ''}${lines.join('；')}`);
   }
 
   /** 应用当前计划；apply 的 200 不等于全部完成，返回值必须被解读成提示。 */
   async function applyPlan(planId: string) {
     const result = (await api.apply(planId)) as Parameters<typeof applyOutcomeNotice>[0];
     setPlan(null);
-    await refresh(applyOutcomeNotice(result));
+    await refresh(applyOutcomeNotice(result) ?? '变更已应用。若误改，可点上方「撤销上次应用」回退本次写入。');
   }
+
+  /** 批量处理选中的待办（accept / mute / defer），完成后清理已不在 open 列表的选择。 */
+  async function batchDecide(decision: BatchDecision) {
+    if (selectedIds.length === 0) return;
+    const result = await api.batchAdjudicate(selectedIds, decision);
+    setSelectedIds([]);
+    await refresh(`已批量处理 ${result.processed} 条问题${result.skipped > 0 ? `（跳过 ${result.skipped} 条已处理项）` : ''}。`);
+  }
+
+  /** 撤销最近一次应用；应用后若手改过页面，服务端会拒绝并在界面显示具体原因与文件列表。 */
+  async function undoLast() {
+    const result = await api.undo();
+    setPlan(null);
+    await refresh(`已撤销上一次应用，回退了 ${result.undoneFiles.length} 个页面。`);
+  }
+
+  // 问题列表键盘流：j/↓ 下一条、k/↑ 上一条、x 勾选、Enter 打开裁决详情。
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (!shouldHandleIssueKey({
+        key: event.key,
+        targetTag: (event.target as HTMLElement | null)?.tagName,
+        targetEditable: (event.target as HTMLElement | null)?.isContentEditable,
+        ctrlKey: event.ctrlKey,
+        metaKey: event.metaKey,
+        altKey: event.altKey,
+      })) return;
+      if (issues.length === 0) return;
+      if (event.key === 'j' || event.key === 'ArrowDown' || event.key === 'k' || event.key === 'ArrowUp') {
+        event.preventDefault();
+        setActiveIssueIndex((current) => stepActiveIndex(current, issues.length, event.key === 'j' || event.key === 'ArrowDown' ? 1 : -1));
+      } else if (event.key === 'x' && activeIssueIndex >= 0 && issues[activeIssueIndex]) {
+        event.preventDefault();
+        setSelectedIds((current) => toggleIssueSelection(current, issues[activeIssueIndex]!.id));
+      } else if (event.key === 'Enter' && activeIssueIndex >= 0 && issues[activeIssueIndex]) {
+        event.preventDefault();
+        setPage(null);
+        setSelectedIssue(issues[activeIssueIndex]!);
+      }
+    };
+    document.addEventListener('keydown', onKeyDown);
+    return () => document.removeEventListener('keydown', onKeyDown);
+  }, [issues, activeIssueIndex]);
 
   async function initialize(payload: SetupPayload) {
     await api.initWorkspace(payload);
@@ -162,7 +269,25 @@ export function App() {
           {phase.message}
           {phase.hint ? <p className="mt-1 text-xs">{phase.hint}</p> : null}
           {phase.detail ? (
-            <p className="mt-1 break-all text-xs font-mono text-red-700">{phase.detail}</p>
+            <div className="mt-1 flex flex-wrap items-center gap-2">
+              <p className="break-all text-xs font-mono text-red-700">{phase.detail}</p>
+              <button
+                type="button"
+                className="rounded border border-red-300 bg-white px-2 py-0.5 text-xs text-red-800 hover:bg-red-100"
+                onClick={() => {
+                  const text = phase.detail ?? '';
+                  if (!navigator.clipboard) {
+                    setNotice(`请手动选中复制上面的路径（可按 Win+R 粘贴打开）：${text}`);
+                    return;
+                  }
+                  void navigator.clipboard.writeText(text)
+                    .then(() => setNotice(`已复制路径：${text}（可按 Win+R 粘贴打开）`))
+                    .catch(() => setNotice(`自动复制失败，请手动选中复制：${text}`));
+                }}
+              >
+                复制路径
+              </button>
+            </div>
           ) : null}
         </div>
       )}
@@ -184,10 +309,69 @@ export function App() {
         <button
           type="button"
           className="rounded border border-slate-300 px-3 py-1.5"
+          disabled={phase.kind === 'busy'}
+          onClick={() => void guard('检查来源', scanSources)}
+        >
+          检查来源
+        </button>
+        <input
+          ref={pdfInputRef}
+          type="file"
+          accept="application/pdf,.pdf"
+          multiple
+          className="hidden"
+          onChange={(event) => {
+            const selected = event.target.files;
+            void guard('导入 PDF', () => importPdfFiles(selected));
+            event.target.value = '';
+          }}
+        />
+        <button
+          type="button"
+          className="rounded border border-slate-300 px-3 py-1.5"
+          disabled={phase.kind === 'busy'}
+          title="把带文字层的 PDF 转成 Markdown 放进来源目录（扫描件需先 OCR）"
+          onClick={() => pdfInputRef.current?.click()}
+        >
+          导入 PDF
+        </button>
+        <input
+          ref={mineruPdfInputRef}
+          type="file"
+          accept="application/pdf,.pdf"
+          multiple
+          className="hidden"
+          onChange={(event) => {
+            const selected = event.target.files;
+            void guard('MinerU 深度导入', () => importPdfFiles(selected, 'mineru'));
+            event.target.value = '';
+          }}
+        />
+        <button
+          type="button"
+          className="rounded border border-slate-300 px-3 py-1.5"
+          disabled={phase.kind === 'busy'}
+          title="调用本机已安装的 MinerU CLI（可选外部工具，需自行安装，耗时较长）解析扫描件与复杂排版 PDF"
+          onClick={() => mineruPdfInputRef.current?.click()}
+        >
+          MinerU 深度导入
+        </button>
+        <button
+          type="button"
+          className="rounded border border-slate-300 px-3 py-1.5"
           disabled={phase.kind === 'busy' || !plan}
           onClick={() => plan && void guard('应用变更', () => applyPlan(plan.id))}
         >
           应用变更
+        </button>
+        <button
+          type="button"
+          className="rounded border border-slate-300 px-3 py-1.5 disabled:opacity-40"
+          disabled={phase.kind === 'busy' || !undoAvailable}
+          title="只回退上一次应用改动的页面；若应用后手动改过这些页面则不会执行"
+          onClick={() => void guard('撤销上次应用', undoLast)}
+        >
+          撤销上次应用
         </button>
         {phase.kind === 'busy' && <span className="text-slate-500">{phase.what}…</span>}
       </div>
@@ -201,6 +385,35 @@ export function App() {
             await refresh();
           })}
         />
+      )}
+
+      {showEmptyWorkspaceGuide(status.totals, pages.length) && (
+        <section className="rounded-lg border border-emerald-200 bg-emerald-50/60 p-4 text-sm text-slate-800">
+          <h2 className="font-semibold">第一次用？3 分钟看懂它怎么工作</h2>
+          <ol className="mt-2 list-decimal space-y-1 pl-5 text-xs text-slate-700">
+            <li>把 Markdown 笔记放进来源目录（每篇以标题和列表要点书写）。</li>
+            <li>点「预览变更」查看会新建或更新哪些 Wiki 页面，确认无误后点「应用变更」。</li>
+            <li>点「检查来源」可随时发现新笔记或修改；左侧「页面」可直接点开浏览。</li>
+          </ol>
+          <div className="mt-3 flex flex-wrap items-center gap-2 text-xs">
+            <button
+              type="button"
+              className="rounded bg-emerald-700 px-3 py-1.5 text-white disabled:opacity-40"
+              disabled={phase.kind === 'busy'}
+              onClick={() => void guard('载入示例', loadSample)}
+            >
+              一键载入示例 Markdown
+            </button>
+            <button
+              type="button"
+              className="rounded border border-emerald-700 px-3 py-1.5 text-emerald-900 disabled:opacity-40"
+              disabled={phase.kind === 'busy'}
+              onClick={() => void guard('打开来源目录', async () => { await api.open({ target: 'sources' }); })}
+            >
+              打开来源目录放自己的笔记
+            </button>
+          </div>
+        </section>
       )}
 
       {plan && (
@@ -233,14 +446,27 @@ export function App() {
         }
       />
 
-      <div className="grid gap-4 sm:grid-cols-2">
-        <IssueList
-          issues={issues}
-          onSelect={(issue) => {
-            setPage(null);
-            setSelectedIssue(issue);
-          }}
-        />
+      <div className="grid gap-4 lg:grid-cols-[16rem_minmax(0,1fr)]">
+        <div className="space-y-4">
+          <PageList
+            pages={pages}
+            activePageKey={page?.pageKey}
+            onSelect={(pageKey) => void guard('打开页面', () => openPage(pageKey))}
+          />
+          <IssueList
+            issues={issues}
+            selectedIds={selectedIds}
+            onToggle={(id) => setSelectedIds((current) => toggleIssueSelection(current, id))}
+            onToggleAll={(checked) => setSelectedIds(checked ? issues.map((issue) => issue.id) : [])}
+            onBatch={(decision) => void guard('批量处理', () => batchDecide(decision))}
+            activeIndex={activeIssueIndex}
+            busy={phase.kind === 'busy'}
+            onSelect={(issue) => {
+              setPage(null);
+              setSelectedIssue(issue);
+            }}
+          />
+        </div>
 
         {selectedIssue ? (
           <AdjudicationPanel
@@ -252,6 +478,7 @@ export function App() {
             onSubmit={(decision, note) =>
               void guard('保存处理结果', async () => {
                 await api.adjudicate(selectedIssue.id, decision, note);
+                setSelectedIds((current) => current.filter((id) => id !== selectedIssue.id));
                 setSelectedIssue(null);
                 await refresh();
               })
@@ -260,15 +487,35 @@ export function App() {
         ) : page ? (
           <PageDetail
             page={page}
+            graph={linkGraph}
+            onOpenPage={(key) => void guard('打开关联页面', () => openPage(key))}
             onClose={() => setPage(null)}
             onOpenSources={() => void guard('打开来源目录', async () => { await api.open({ target: 'sources' }); })}
+            onOpenSource={(sourcePath, line) => void guard('打开来源文件', async () => {
+              const result = await api.open({
+                target: 'source',
+                sourcePath,
+                ...(line !== undefined ? { line } : {}),
+              });
+              setNotice(
+                result.mode === 'line' && line
+                  ? `已在编辑器中定位到 ${sourcePath}:${line}（若窗口未自动置顶，请检查任务栏）。`
+                  : `已用默认程序打开 ${sourcePath}，请手动跳转到第 ${line ?? 1} 行（设置环境变量 LINTWIKI_EDITOR=code 可自动定位行号）。`,
+              );
+            })}
           />
         ) : (
           <section className="rounded-lg border border-dashed border-slate-300 p-4 text-sm text-slate-500">
-            用上方搜索框查找页面，或从左侧问题列表进入。
+            从左侧页面列表点开一篇 Wiki，用上方搜索框查找，或点击左侧问题处理待办事项。
           </section>
         )}
       </div>
+
+      <DiagnosticsPanel
+        status={status as Record<string, unknown>}
+        undoAvailable={undoAvailable}
+        recoveryCount={recovery.length}
+      />
     </main>
   );
 }
