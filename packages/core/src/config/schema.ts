@@ -103,6 +103,13 @@ export const configSchema = z
       })
       .strict()
       .default({ maxEntriesPerSource: 50, maxEntryLength: 400 }),
+    // 可选外部 PDF 转换器（MinerU CLI 路径或命令名）。不配置则只用内置文本层解析。
+    pdfParser: z
+      .object({
+        mineruCommand: z.string().min(1).max(260).refine((value) => !/[\r\n\0]/.test(value), '命令名不能包含换行或空字符').default('mineru'),
+      })
+      .strict()
+      .optional(),
   })
   .strict();
 

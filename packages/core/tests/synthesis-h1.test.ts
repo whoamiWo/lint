@@ -71,5 +71,6 @@ describe('一级标题下的列表项', () => {
     // 之前的缺陷：entries 区块渲染为空，只有区块标记。
     const entriesBlock = page?.blocks.find((block) => block.blockKey === 'entries');
     expect(entriesBlock?.diff.added).toBeGreaterThan(0);
+    await store.close();
   });
 });

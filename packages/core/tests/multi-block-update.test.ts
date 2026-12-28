@@ -59,6 +59,7 @@ describe('多区块同时更新', () => {
     expect(text).toContain('<!-- wiki:auto:start key=entries -->');
     expect(text).toContain('<!-- wiki:auto:end key=entries -->');
     expect(text).toContain('<!-- wiki:auto:end key=summary -->');
+    await store.close();
   }, 30_000);
 
   it('先短后长的更新不产生偏移漂移', async () => {
