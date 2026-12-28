@@ -129,3 +129,13 @@ describe('端口被占用时的提示', () => {
     await close?.();
   }, 30_000);
 });
+
+describe('openBrowser 浏览器启动回退', () => {
+  it('Windows 优先 rundll32 FileProtocolHandler 且保留带 token 的完整 URL', async () => {
+    const { browserOpenAttempts } = await import('../src/commands/serve');
+    const url = 'http://127.0.0.1:7420/?token=abc&x=1';
+    const attempts = browserOpenAttempts(url, 'win32');
+    expect(attempts[0]).toEqual({ command: 'rundll32.exe', args: ['url.dll,FileProtocolHandler', url] });
+    expect(attempts.map((a) => a.command)).toEqual(['rundll32.exe', 'explorer.exe', 'cmd.exe']);
+  });
+});

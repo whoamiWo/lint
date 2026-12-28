@@ -23,16 +23,40 @@ export interface ServeCommandOptions {
   installSignalHandlers?: boolean;
 }
 
+/**
+ * 浏览器打开的候选命令（按优先级排序）。
+ *
+ * Windows 首选 rundll32 url.dll,FileProtocolHandler：由系统直接按 UserChoice 解析默认浏览器，
+ * 不经过 cmd.exe 二次解析（含 & 等特殊字符的带 token URL 不会被截断）；
+ * 部分精简/被安全软件接管的机器上 rundll32 可能被拦，再依次回退 explorer.exe 和 cmd start。
+ */
+export function browserOpenAttempts(
+  url: string,
+  platform: NodeJS.Platform = process.platform,
+): Array<{ command: string; args: string[] }> {
+  if (platform === 'win32') {
+    return [
+      { command: 'rundll32.exe', args: ['url.dll,FileProtocolHandler', url] },
+      { command: 'explorer.exe', args: [url] },
+      { command: 'cmd.exe', args: ['/c', 'start', '', url] },
+    ];
+  }
+  if (platform === 'darwin') return [{ command: 'open', args: [url] }];
+  return [{ command: 'xdg-open', args: [url] }];
+}
+
 export async function openBrowser(url: string): Promise<void> {
-  if (process.platform === 'win32') {
-    await execFileAsync('cmd.exe', ['/c', 'start', '', url]);
-    return;
+  const attempts = browserOpenAttempts(url);
+  let lastError: unknown;
+  for (const attempt of attempts) {
+    try {
+      await execFileAsync(attempt.command, attempt.args);
+      return;
+    } catch (error) {
+      lastError = error;
+    }
   }
-  if (process.platform === 'darwin') {
-    await execFileAsync('open', [url]);
-    return;
-  }
-  await execFileAsync('xdg-open', [url]);
+  throw lastError;
 }
 
 /**
