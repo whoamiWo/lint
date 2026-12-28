@@ -38,6 +38,7 @@ Get-Content .\LintWiki-0.3.3-windows-x64.zip.sha256
 - **搜索增强**：英文支持前缀通配兜底，多词无结果时降级 OR，标题命中排在前面并带「标题命中」标签。
 - **绿色包出厂验证增强**：`release:zip` 的干净环境测试现在会真实启动打包产物，验证「示例 → 扫描 → 预览 → 应用 → 页面列表 / 图谱 / 搜索」全链路。
 - **打开系统窗口加固**：「打开 Wiki / 来源目录」在 `explorer.exe` 返回异常退出码或被安全策略拦截时，会自动回退 PowerShell `Invoke-Item` 与资源管理器 `Shell.Application` 组件；仍失败时界面提供「复制路径」按钮，可一键复制后按 `Win+R` 粘贴打开。
+- **启动浏览器加固**：Windows 上优先用 `rundll32 url.dll,FileProtocolHandler` 打开带 token 的地址，避免 `cmd.exe` 二次解析截断 URL；被拦截时依次回退 `explorer.exe` 与 `cmd start`。
 
 ## 已知边界（与 0.3.2 相同）
 
