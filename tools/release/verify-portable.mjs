@@ -105,7 +105,37 @@ async function checkServedBundle(appDir, workspace) {
     const body = await traversal.text();
     assert(!body.includes('不应返回'), '路径穿越读到了 wiki 之外的内容');
 
-    return ['编码 .. 穿越被拒', '通过'];
+    // 顺带在打包产物上验证新增功能闭环：示例 → HTTP 预览/应用 → 页面列表 → 链接图谱 → 搜索增强。
+    const headers = { authorization: `Bearer ${token}`, 'content-type': 'application/json' };
+    const base = url.split('/?')[0];
+    const post = async (path, payload = {}) => {
+      const res = await fetch(`${base}${path}`, { method: 'POST', headers, body: JSON.stringify(payload) });
+      const text = await res.text();
+      assert(res.status === 200, `POST ${path} 返回 ${res.status}：${text}`);
+      return JSON.parse(text);
+    };
+    const sample1 = await post('/api/sample');
+    assert(Array.isArray(sample1.created) && sample1.created.length >= 1, `示例写入数异常：${JSON.stringify(sample1)}`);
+    const sample2 = await post('/api/sample');
+    assert(Array.isArray(sample2.created) && sample2.created.length === 0 && sample2.skipped.length === sample1.created.length, '重复载入示例不幂等');
+    await post('/api/scan');
+    const preview = await post('/api/preview');
+    assert(preview.planId, 'HTTP preview 未返回 planId');
+    await post(`/api/plans/${encodeURIComponent(preview.planId)}/apply`, { confirm: true });
+
+    const pagesRes = await fetch(`${base}/api/pages`, { headers });
+    const pagesBody = await pagesRes.json();
+    assert(pagesRes.status === 200 && Array.isArray(pagesBody.pages) && pagesBody.pages.length > 0, '打包产物页面列表为空');
+
+    const graphRes = await fetch(`${base}/api/graph`, { headers });
+    const graph = await graphRes.json();
+    assert(graphRes.status === 200 && Array.isArray(graph.nodes) && graph.nodes.length > 0, '打包产物 /api/graph 无节点');
+
+    const searchRes = await fetch(`${base}/api/search?q=${encodeURIComponent('缓存')}`, { headers });
+    const searchBody = await searchRes.json();
+    assert(searchRes.status === 200 && Array.isArray(searchBody.hits), '打包产物 /api/search 响应格式异常');
+
+    return ['编码 .. 穿越被拒 + 新接口（示例/预览/应用/图谱/搜索）', '通过'];
   } finally {
     child.kill();
   }
