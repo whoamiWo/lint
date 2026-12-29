@@ -148,6 +148,13 @@ export function createApi(options: ApiClientOptions) {
     sourceStatus: () =>
       request<{ ok: boolean; scanned: number; added: number; modified: number; deleted: number; pending: number }>('/api/source-status'),
     loadSample: () => request<{ ok: boolean; created: string[]; skipped: string[] }>('/api/sample', { method: 'POST' }),
+    importObsidian: (files: Array<{ relativePath: string; content: string }>) =>
+      request<{
+        ok: boolean;
+        imported: number;
+        failed: number;
+        results: Array<{ file: string; ok: boolean; outputPath?: string; reason?: string }>;
+      }>('/api/import/obsidian', { method: 'POST', body: JSON.stringify({ files }) }),
     importPdf: (files: Array<{ name: string; dataBase64: string }>, parser?: 'builtin' | 'mineru') =>
       request<{
         ok: boolean;

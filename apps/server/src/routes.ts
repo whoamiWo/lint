@@ -38,6 +38,7 @@ import type { Workspace } from './workspace.js';
 import { initializeWorkspace, refreshWorkspaceState } from './workspace.js';
 import { installSampleSources } from './sample.js';
 import { importPdfFiles, type PdfImportFileInput } from './pdf-import.js';
+import { importObsidianMarkdownFiles, type ObsidianImportFileInput } from './obsidian-import.js';
 import { buildLinkGraph } from './graph.js';
 import { exportStaticSite } from './export-static.js';
 
@@ -190,6 +191,13 @@ export async function handleApi(
       const publicError = toPublicError(error);
       return { status: ERROR_HTTP_STATUS[publicError.code] ?? 500, body: publicError };
     }
+  }
+  if (method === 'POST' && path === '/api/import/obsidian') {
+    const body = (request.body ?? {}) as { files?: ObsidianImportFileInput[] };
+    if (!body || typeof body !== 'object' || !Array.isArray(body.files)) {
+      return fail('CONFIG_INVALID', { field: 'files' });
+    }
+    return ok(await importObsidianMarkdownFiles(workspace, body.files));
   }
   if (method === 'POST' && path === '/api/import/pdf') {
     const body = (request.body ?? {}) as { files?: PdfImportFileInput[]; parser?: string };

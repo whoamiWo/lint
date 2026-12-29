@@ -234,6 +234,46 @@ export function App() {
 
   /** 导入 PDF：转为 sources/imported/*.md（不直接生成 Wiki），随后用户照常预览并应用。 */
   const mineruPdfInputRef = useRef<HTMLInputElement>(null);
+  const obsidianInputRef = useRef<HTMLInputElement | null>(null);
+
+  /**
+   * 导入 Obsidian Vault：通过浏览器目录选择器读取用户选中的文件夹中的 .md 文件（只读），
+   * 复制清洗后的内容到 sources/imported/obsidian/，原 Vault 完全不被修改。
+   */
+  async function importObsidianFolder(files: FileList | null) {
+    if (!files || files.length === 0) return;
+    const markdownFiles = Array.from(files).filter(
+      (file) => file.name.toLowerCase().endsWith('.md') && !file.webkitRelativePath.split('/').includes('.obsidian') && !file.webkitRelativePath.split('/').includes('.trash'),
+    );
+    if (markdownFiles.length === 0) {
+      await refresh('所选目录中没有可导入的 Markdown（.md）文件。');
+      return;
+    }
+    // 分批发送（服务端每批上限 50 个），兼容文件夹相对路径
+    const allResults: Array<{ file: string; ok: boolean; outputPath?: string; reason?: string }> = [];
+    for (let offset = 0; offset < markdownFiles.length; offset += 50) {
+      const batch = markdownFiles.slice(offset, offset + 50);
+      const payload: Array<{ relativePath: string; content: string }> = [];
+      for (const file of batch) {
+        const rel = (file as File & { webkitRelativePath?: string }).webkitRelativePath || file.name;
+        // 去掉用户本地顶层文件夹名，保留 Vault 内的目录层级用于冲突判断与展示
+        const parts = rel.split('/');
+        const innerRel = parts.length > 1 ? parts.slice(1).join('/') : rel;
+        payload.push({ relativePath: innerRel, content: await file.text() });
+      }
+      const result = await api.importObsidian(payload);
+      allResults.push(...result.results);
+    }
+    const okItems = allResults.filter((item) => item.ok);
+    const failedItems = allResults.filter((item) => !item.ok);
+    const summary = [
+      `已从 Obsidian 目录导入 ${okItems.length} 个 Markdown 到 sources/imported/obsidian/（原目录未改动）。`,
+      failedItems.length > 0 ? `跳过 ${failedItems.length} 个：${failedItems.slice(0, 3).map((item) => `${item.file}（${item.reason}）`).join('；')}` : '',
+      okItems.length > 0 ? '可点击「预览变更 → 应用变更」把笔记编译进 Wiki。' : '',
+    ].filter(Boolean).join(' ');
+    setPlan(null);
+    await refresh(summary);
+  }
   async function importPdfFiles(files: FileList | null, parser: 'builtin' | 'mineru' = 'builtin') {
     if (!files || files.length === 0) return;
     const payload: Array<{ name: string; dataBase64: string }> = [];
@@ -486,6 +526,29 @@ export function App() {
           onClick={() => mineruPdfInputRef.current?.click()}
         >
           MinerU 深度导入
+        </button>
+        <input
+          ref={(node) => {
+            obsidianInputRef.current = node;
+            if (node) node.setAttribute('webkitdirectory', '');
+          }}
+          type="file"
+          multiple
+          className="hidden"
+          onChange={(event) => {
+            const selected = event.target.files;
+            void guard('导入 Obsidian 目录', () => importObsidianFolder(selected));
+            event.target.value = '';
+          }}
+        />
+        <button
+          type="button"
+          className="rounded border border-slate-300 px-3 py-1.5"
+          disabled={phase.kind === 'busy'}
+          title="选择本地 Obsidian Vault 目录，把其中的 Markdown 复制导入到来源目录（只读原目录，不会修改你的笔记）"
+          onClick={() => obsidianInputRef.current?.click()}
+        >
+          导入 Obsidian 目录
         </button>
         <button
           type="button"
