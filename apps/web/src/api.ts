@@ -114,7 +114,12 @@ export function createApi(options: ApiClientOptions) {
     initWorkspace: (body: unknown) => request<Record<string, unknown>>('/api/workspace/init', { method: 'POST', body: JSON.stringify(body) }),
     recovery: () => request<{ reports: Array<Record<string, unknown>> }>('/api/recovery'),
     recover: (runId: string) => request<Record<string, unknown>>(`/api/recovery/${encodeURIComponent(runId)}/recover`, { method: 'POST', body: JSON.stringify({}) }),
-    open: (body: { target: 'wiki' | 'sources' | 'page' | 'source'; pageKey?: string; sourcePath?: string; line?: number }) =>
+    exportStatic: () =>
+      request<{ ok: boolean; dir: string; pageCount: number; files: string[] }>('/api/export/static', {
+        method: 'POST',
+        body: JSON.stringify({}),
+      }),
+    open: (body: { target: 'wiki' | 'sources' | 'page' | 'source' | 'export'; pageKey?: string; sourcePath?: string; line?: number }) =>
       request<{ ok: boolean; path: string; mode?: 'line' | 'file'; line?: number }>('/api/open', { method: 'POST', body: JSON.stringify(body) }),
     getSourceSnippet: (sourcePath: string, line?: number) =>
       request<SourceSnippetView>(

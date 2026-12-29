@@ -8,7 +8,7 @@ import type { Workspace } from './workspace.js';
 
 const execFileAsync = promisify(execFile);
 
-export type OpenTarget = 'wiki' | 'sources' | 'page' | 'source';
+export type OpenTarget = 'wiki' | 'sources' | 'page' | 'source' | 'export';
 
 export type OpenResult = { ok: true; path: string } | { ok: false; reason: string };
 
@@ -34,6 +34,8 @@ export function resolveOpenTarget(
     path = workspace.wikiDir;
   } else if (target === 'sources') {
     path = workspace.sourcesDir;
+  } else if (target === 'export') {
+    path = resolve(workspace.root, 'export');
   } else if (target === 'source') {
     // 打开某一条来源文件本身：由服务端限定在 sourcesDir 内，拒绝绝对路径、盘符与 .. 穿越。
     if (!sourcePath || sourcePath.trim().length === 0) return { ok: false, reason: '缺少来源文件路径。' };

@@ -16,10 +16,18 @@ export function StatusBar({
   status,
   onRefresh,
   onOpenWiki,
+  onExportStatic,
+  onOpenExport,
+  exporting = false,
+  exportNotice,
 }: {
   status: StatusSummary;
   onRefresh: () => void;
   onOpenWiki?: () => void;
+  onExportStatic?: () => void;
+  onOpenExport?: () => void;
+  exporting?: boolean;
+  exportNotice?: string;
 }) {
   const counts = status.counts ?? { error: 0, warning: 0, info: 0 };
   const versions = status.versions;
@@ -49,6 +57,26 @@ export function StatusBar({
           <button type="button" className="rounded border border-slate-300 px-3 py-1" onClick={onOpenWiki}>
             打开 Wiki 目录
           </button>
+        )}
+        {onExportStatic && !status.needsInit && (
+          <button
+            type="button"
+            className="rounded border border-slate-300 px-3 py-1 disabled:opacity-50"
+            disabled={exporting}
+            onClick={onExportStatic}
+          >
+            {exporting ? '正在导出…' : '导出静态站点'}
+          </button>
+        )}
+        {exportNotice && (
+          <div className="w-full text-right text-xs text-emerald-800">
+            <span>{exportNotice}</span>
+            {onOpenExport && (
+              <button type="button" className="ml-2 underline" onClick={onOpenExport}>
+                打开 export 目录
+              </button>
+            )}
+          </div>
         )}
         <button type="button" className="rounded border border-slate-300 px-3 py-1" onClick={onRefresh}>
           刷新

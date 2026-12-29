@@ -39,6 +39,7 @@ import { initializeWorkspace, refreshWorkspaceState } from './workspace.js';
 import { installSampleSources } from './sample.js';
 import { importPdfFiles, type PdfImportFileInput } from './pdf-import.js';
 import { buildLinkGraph } from './graph.js';
+import { exportStaticSite } from './export-static.js';
 
 function isErrno(error: unknown, code: string): boolean {
   return typeof error === 'object' && error !== null && 'code' in error && error.code === code;
@@ -181,6 +182,15 @@ export async function handleApi(
   if (method === 'POST' && path === '/api/scan') return scan(workspace);
   if (method === 'POST' && path === '/api/preview') return preview(workspace);
   if (method === 'POST' && path === '/api/sample') return loadSample(workspace);
+  if (method === 'POST' && path === '/api/export/static') {
+    try {
+      const result = await exportStaticSite(workspace);
+      return ok({ ok: true, ...result });
+    } catch (error) {
+      const publicError = toPublicError(error);
+      return { status: ERROR_HTTP_STATUS[publicError.code] ?? 500, body: publicError };
+    }
+  }
   if (method === 'POST' && path === '/api/import/pdf') {
     const body = (request.body ?? {}) as { files?: PdfImportFileInput[]; parser?: string };
     if (!body || typeof body !== 'object' || !Array.isArray(body.files)) {

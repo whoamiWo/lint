@@ -48,6 +48,8 @@ export function App() {
   const [undoAvailable, setUndoAvailable] = useState(false);
   const [sourceChanges, setSourceChanges] = useState<SourceChanges | null>(null);
   const [sourceSnippet, setSourceSnippet] = useState<SourceSnippetState | null>(null);
+  const [exporting, setExporting] = useState(false);
+  const [exportNotice, setExportNotice] = useState<string | undefined>();
   const sourceSnippetRequest = useRef(0);
 
   const api = useMemo(() => createApi({ token }), [token]);
@@ -341,6 +343,22 @@ export function App() {
         status={status}
         onRefresh={() => void guard('刷新', refresh)}
         onOpenWiki={() => void guard('打开 Wiki', async () => { await api.open({ target: 'wiki' }); })}
+        exporting={exporting}
+        exportNotice={exportNotice}
+        onExportStatic={() => void guard('导出静态站点', async () => {
+          setExporting(true);
+          try {
+            const result = await api.exportStatic();
+            setExportNotice(
+              result.pageCount === 0
+                ? '已生成空站点目录（还没有 Wiki 页面）。'
+                : `已导出 ${result.pageCount} 个页面到 export/index.html，可双击离线打开。`,
+            );
+          } finally {
+            setExporting(false);
+          }
+        })}
+        onOpenExport={() => void guard('打开导出目录', async () => { await api.open({ target: 'export' }); })}
       />
 
       {!status.needsInit && (
