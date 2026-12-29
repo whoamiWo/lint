@@ -3,7 +3,62 @@
 @tailwind utilities;
 
 :root {
-  /* 界面目前只有浅色配色；让原生控件和页面背景与之保持一致。 */
   color-scheme: light;
   font-family: ui-sans-serif, system-ui, -apple-system, 'Segoe UI', 'Microsoft YaHei', sans-serif;
 }
+
+html.dark {
+  color-scheme: dark;
+}
+
+/* 深色模式：保持原有组件类名不变，集中覆盖配色，避免逐组件维护两份样式而漏配。 */
+html.dark body {
+  background-color: #0f172a;
+  color: #e2e8f0;
+}
+html.dark .bg-white { background-color: #1e293b; }
+html.dark .bg-slate-50 { background-color: #0f172a; }
+html.dark .bg-slate-100 { background-color: #334155; }
+html.dark .bg-slate-200 { background-color: #475569; }
+html.dark .bg-slate-900 { background-color: #f1f5f9; color: #0f172a; }
+html.dark .text-slate-900,
+html.dark .text-slate-800 { color: #f1f5f9; }
+html.dark .text-slate-700 { color: #e2e8f0; }
+html.dark .text-slate-600 { color: #cbd5e1; }
+html.dark .text-slate-500 { color: #94a3b8; }
+html.dark .text-slate-400 { color: #64748b; }
+html.dark .border-slate-100,
+html.dark .border-slate-200,
+html.dark .border-slate-300 { border-color: #334155; }
+html.dark .divide-slate-100 > * + * { border-color: #334155; }
+html.dark .hover\:bg-slate-50:hover { background-color: #334155; }
+html.dark .hover\:bg-emerald-50:hover { background-color: rgba(6, 78, 59, 0.35); }
+html.dark .text-blue-700 { color: #93c5fd; }
+html.dark .bg-blue-50 { background-color: rgba(30, 58, 138, 0.35); }
+html.dark .bg-amber-50 { background-color: rgba(120, 53, 15, 0.32); }
+html.dark .bg-amber-50,
+html.dark .text-amber-700,
+html.dark .text-amber-800,
+html.dark .text-amber-900 { color: #fcd34d; }
+html.dark .border-amber-200,
+html.dark .border-amber-300 { border-color: rgba(217, 119, 6, 0.4); }
+html.dark .bg-red-50,
+html.dark .bg-red-100 { background-color: rgba(127, 29, 29, 0.32); color: #fca5a5; }
+html.dark .text-red-700,
+html.dark .text-red-800 { color: #fca5a5; }
+html.dark .border-red-200,
+html.dark .border-red-300 { border-color: rgba(239, 68, 68, 0.4); }
+html.dark .bg-emerald-50 { background-color: rgba(6, 78, 59, 0.35); color: #6ee7b7; }
+html.dark .text-emerald-700,
+html.dark .text-emerald-800,
+html.dark .text-emerald-900 { color: #6ee7b7; }
+html.dark .border-emerald-200 { border-color: rgba(16, 185, 129, 0.4); }
+html.dark .bg-sky-50,
+html.dark .bg-sky-100 { background-color: rgba(12, 74, 110, 0.4); }
+html.dark .text-sky-900 { color: #7dd3fc; }
+html.dark .border-sky-200,
+html.dark .border-sky-300 { border-color: rgba(56, 189, 248, 0.4); }
+html.dark pre,
+html.dark code { background-color: #0f172a; color: #e2e8f0; }
+html.dark mark,
+html.dark .bg-yellow-200 { background-color: #854d0e; color: #fef08a; }

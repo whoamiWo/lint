@@ -17,6 +17,7 @@ import { PageDetail, type LinkGraphView, type PageView } from './components/Page
 import { PlanReview, type PlanView } from './components/PlanReview';
 import { StatusBar, type StatusSummary } from './components/StatusBar';
 import { RecentOperations } from './components/RecentOperations';
+import { applyTheme, nextTheme, resolveInitialTheme, type ThemeMode } from './theme';
 import { loadOverview, overviewNotice } from './overview';
 import { applyOutcomeNotice } from './plan-view';
 import { describeFailure } from './error-phase';
@@ -50,6 +51,21 @@ export function App() {
   const [sourceSnippet, setSourceSnippet] = useState<SourceSnippetState | null>(null);
   const [exporting, setExporting] = useState(false);
   const [exportNotice, setExportNotice] = useState<string | undefined>();
+  const [theme, setTheme] = useState<ThemeMode>(() => {
+    try {
+      return resolveInitialTheme(window.localStorage, window.matchMedia?.('(prefers-color-scheme: dark)').matches ?? false);
+    } catch {
+      return 'light';
+    }
+  });
+
+  useEffect(() => {
+    try {
+      applyTheme(theme, document.documentElement, window.localStorage);
+    } catch {
+      applyTheme(theme);
+    }
+  }, [theme]);
   const sourceSnippetRequest = useRef(0);
 
   const api = useMemo(() => createApi({ token }), [token]);
@@ -343,6 +359,8 @@ export function App() {
         status={status}
         onRefresh={() => void guard('刷新', refresh)}
         onOpenWiki={() => void guard('打开 Wiki', async () => { await api.open({ target: 'wiki' }); })}
+        theme={theme}
+        onToggleTheme={() => setTheme((current) => nextTheme(current))}
         exporting={exporting}
         exportNotice={exportNotice}
         onExportStatic={() => void guard('导出静态站点', async () => {

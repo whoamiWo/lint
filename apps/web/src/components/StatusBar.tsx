@@ -20,6 +20,8 @@ export function StatusBar({
   onOpenExport,
   exporting = false,
   exportNotice,
+  theme = 'light',
+  onToggleTheme,
 }: {
   status: StatusSummary;
   onRefresh: () => void;
@@ -28,6 +30,8 @@ export function StatusBar({
   onOpenExport?: () => void;
   exporting?: boolean;
   exportNotice?: string;
+  theme?: 'light' | 'dark';
+  onToggleTheme?: () => void;
 }) {
   const counts = status.counts ?? { error: 0, warning: 0, info: 0 };
   const versions = status.versions;
@@ -77,6 +81,16 @@ export function StatusBar({
               </button>
             )}
           </div>
+        )}
+        {onToggleTheme && (
+          <button
+            type="button"
+            className="rounded border border-slate-300 px-3 py-1"
+            aria-label={theme === 'dark' ? '切换为浅色模式' : '切换为深色模式'}
+            onClick={onToggleTheme}
+          >
+            {theme === 'dark' ? '浅色模式' : '深色模式'}
+          </button>
         )}
         <button type="button" className="rounded border border-slate-300 px-3 py-1" onClick={onRefresh}>
           刷新
