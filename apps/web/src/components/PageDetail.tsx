@@ -1,4 +1,5 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
+import { extractTocFromBlocks, parseMarkdownBlocks } from '../markdown-view';
 import { groupLinks } from '../page-extras';
 import { blockKeyLabel } from '../block-labels';
 import { MarkdownView } from './MarkdownView';
@@ -59,6 +60,10 @@ export function PageDetail({
   knownPageKeys?: string[];
 }) {
   const [showRaw, setShowRaw] = useState(false);
+  const toc = useMemo(
+    () => extractTocFromBlocks(parseMarkdownBlocks(page.content, { fromPageKey: page.pageKey, knownPageKeys: knownPageKeys ?? [] })),
+    [page.content, page.pageKey, knownPageKeys],
+  );
   const outgoing = graph ? [...new Set(graph.edges.filter((e) => e.from === page.pageKey).map((e) => e.to))] : [];
   const incoming = graph ? [...new Set(graph.edges.filter((e) => e.to === page.pageKey).map((e) => e.from))] : [];
   return (
@@ -251,6 +256,27 @@ export function PageDetail({
         </pre>
       ) : (
         <div className="mt-2 max-h-96 overflow-auto rounded border border-slate-100 bg-white p-3">
+          {toc.length >= 2 && (
+            <nav aria-label="页面目录" className="mb-3 rounded bg-slate-50 px-3 py-2 text-[11px]">
+              <p className="mb-1 font-medium text-slate-600">页面目录</p>
+              <ul className="space-y-0.5">
+                {toc.map((item) => (
+                  <li key={item.id} style={{ paddingLeft: `${(item.level - 1) * 12}px` }}>
+                    <button
+                      type="button"
+                      className="text-left text-blue-700 hover:underline"
+                      onClick={() => {
+                        const el = typeof document !== 'undefined' ? document.getElementById(item.id) : null;
+                        el?.scrollIntoView({ block: 'nearest' });
+                      }}
+                    >
+                      {item.text}
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </nav>
+          )}
           <MarkdownView
             content={page.content}
             pageKey={page.pageKey}

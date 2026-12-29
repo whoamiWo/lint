@@ -125,12 +125,13 @@ function renderBlock(block: MarkdownBlock, index: number, ctx: RenderContext): R
             ? 'text-xs font-semibold text-slate-800'
             : 'text-[11px] font-semibold text-slate-700';
       const content = renderInline(block.children, ctx);
-      if (level === 1) return <h1 key={key} className={className}>{content}</h1>;
-      if (level === 2) return <h2 key={key} className={className}>{content}</h2>;
-      if (level === 3) return <h3 key={key} className={className}>{content}</h3>;
-      if (level === 4) return <h4 key={key} className={className}>{content}</h4>;
-      if (level === 5) return <h5 key={key} className={className}>{content}</h5>;
-      return <h6 key={key} className={className}>{content}</h6>;
+      const headingId = `section-${index}`;
+      if (level === 1) return <h1 key={key} id={headingId} className={className}>{content}</h1>;
+      if (level === 2) return <h2 key={key} id={headingId} className={className}>{content}</h2>;
+      if (level === 3) return <h3 key={key} id={headingId} className={className}>{content}</h3>;
+      if (level === 4) return <h4 key={key} id={headingId} className={className}>{content}</h4>;
+      if (level === 5) return <h5 key={key} id={headingId} className={className}>{content}</h5>;
+      return <h6 key={key} id={headingId} className={className}>{content}</h6>;
     }
     case 'paragraph':
       return (

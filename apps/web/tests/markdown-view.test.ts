@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { parseMarkdownBlocks, resolvePageLink, type InlineNode, type MarkdownBlock } from '../src/markdown-view';
+import { extractTocFromBlocks, parseMarkdownBlocks, resolvePageLink, type InlineNode, type MarkdownBlock } from '../src/markdown-view';
 
 const known = new Set(['发布流程', 'topics/缓存', 'topics/sub/page']);
 
@@ -127,5 +127,19 @@ describe('行内解析与安全边界', () => {
   it('原始 HTML 按纯文本保留，不当作标记渲染', () => {
     const nodes = parse('<script>alert(1)</script>');
     expect(nodes.every((node) => node.type === 'text')).toBe(true);
+  });
+});
+
+describe('页面目录（TOC）', () => {
+  it('提取 1-3 级标题并忽略更深层级，锚点 id 稳定对应块序号', () => {
+    const blocks = parseMarkdownBlocks('# 概览\n正文\n## 用法 [[发布流程]]\n#### 四级不进目录\n### 细节', { fromPageKey: 'a', knownPageKeys: known });
+    const toc = extractTocFromBlocks(blocks);
+    expect(toc.map((item) => item.text)).toEqual(['概览', '用法 发布流程', '细节']);
+    expect(toc.map((item) => item.level)).toEqual([1, 2, 3]);
+    for (const item of toc) {
+      const index = Number(item.id.replace('section-', ''));
+      const block = blocks[index];
+      expect(block?.type).toBe('heading');
+    }
   });
 });

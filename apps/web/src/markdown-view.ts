@@ -27,6 +27,39 @@ export type MarkdownBlock =
 export interface MarkdownOptions {
   fromPageKey: string;
   knownPageKeys: Iterable<string>;
+  /** 外部传入已解析好的 blocks 时可省略。 */
+  knownPageKeysReady?: boolean;
+}
+
+export interface TocItem {
+  id: string;
+  level: number;
+  text: string;
+}
+
+/** 提取纯文本用于目录展示（去掉链接标记但保留文字）。 */
+export function plainInlineText(nodes: readonly InlineNode[]): string {
+  return nodes.map((node) => {
+    if (node.type === 'text' || node.type === 'code') return node.value;
+    if ('children' in node) return plainInlineText(node.children);
+    if (node.type === 'wikilink') return node.label;
+    return '';
+  }).join('');
+}
+
+/** 从 blocks 提取 1-3 级标题目录；锚点 id 与渲染时的 headingId 一一对应。 */
+export function extractTocFromBlocks(blocks: readonly MarkdownBlock[]): TocItem[] {
+  const items: TocItem[] = [];
+  blocks.forEach((block, index) => {
+    if (block.type !== 'heading' || block.level > 3) return;
+    items.push({ id: `section-${index}`, level: block.level, text: plainInlineText(block.children) });
+  });
+  return items;
+}
+
+export function headingSlug(text: string): string {
+  const slug = text.trim().toLowerCase().replace(/[^\p{L}\p{N}\s_-]+/gu, '').replace(/\s+/g, '-');
+  return slug || 'section';
 }
 
 export type PageLinkKind = 'wiki' | 'link';
