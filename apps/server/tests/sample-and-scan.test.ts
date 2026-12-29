@@ -183,3 +183,25 @@ describe('GET /api/source-status 自动发现来源变更', () => {
     }
   });
 });
+
+describe('POST /api/plans/:id/apply 逐页勾选', () => {
+  it('只应用 pageKeys 指定的页面；非法 pageKeys 返回 CONFIG_INVALID', async () => {
+    const root = await makeRoot();
+    await writeFile(join(root, 'sources', 'a.md'), '# A\n\n- 甲\n');
+    await writeFile(join(root, 'sources', 'b.md'), '# B\n\n- 乙\n');
+    const server = await startServer({ port: 0, token: 'token', workspace: root });
+    try {
+      const bad = await request(server, '/api/plans/x/apply', 'POST', { confirm: true, pageKeys: [123] });
+      expect(bad.status).toBeGreaterThanOrEqual(400);
+
+      const preview = await request(server, '/api/preview', 'POST', {});
+      const res = await request(server, `/api/plans/${preview.body.planId}/apply`, 'POST', { confirm: true, pageKeys: ['a'] });
+      expect(res.status).toBe(200);
+      expect(JSON.stringify(res.body)).toContain('a.md');
+      await expect(readFile(join(root, 'wiki', 'a.md'), 'utf8')).resolves.toContain('甲');
+      await expect(readFile(join(root, 'wiki', 'b.md'), 'utf8')).rejects.toThrow();
+    } finally {
+      await server.close();
+    }
+  });
+});

@@ -128,9 +128,9 @@ export function createApi(options: ApiClientOptions) {
     undoStatus: () => request<{ available: boolean; snapshotId: string | null; createdAt: string | null; files: string[] }>('/api/undo'),
     undo: () => request<{ ok: boolean; undoneFiles: string[] }>('/api/undo', { method: 'POST', body: JSON.stringify({}) }),
     preview: () => request<{ planId: string; plan: Record<string, unknown> }>('/api/preview', { method: 'POST' }),
-    apply: (planId: string) => request<Record<string, unknown>>(`/api/plans/${encodeURIComponent(planId)}/apply`, {
+    apply: (planId: string, pageKeys?: string[]) => request<Record<string, unknown>>(`/api/plans/${encodeURIComponent(planId)}/apply`, {
       method: 'POST',
-      body: JSON.stringify({ confirm: true }),
+      body: JSON.stringify(pageKeys ? { confirm: true, pageKeys } : { confirm: true }),
     }),
     issues: () => request<{ issues: Array<Record<string, unknown>> }>('/api/issues'),
     pages: () => request<{ pages: PageSummary[] }>('/api/pages'),

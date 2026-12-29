@@ -31,6 +31,8 @@ export interface ApplyPlanOptions {
   planId: string;
   baseDir?: string;
   now?: () => Date;
+  /** 仅应用用户勾选的页面（须属于计划内可写页面）；未勾选页面不写入也不推进来源哈希。 */
+  pageKeys?: string[];
 }
 
 export interface ApplyPartialFailure {
@@ -102,7 +104,7 @@ export async function applyPlan(options: ApplyPlanOptions): Promise<ApplyPlanRes
     store.finishRun(runId, status, summary).catch(() => undefined);
 
   try {
-    return await runApplyPlan({ config, store, planId, baseDir, clock, sourcesDir, wikiDir, finishRun });
+    return await runApplyPlan({ config, store, planId, baseDir, clock, sourcesDir, wikiDir, finishRun, ...(options.pageKeys ? { pageKeys: options.pageKeys } : {}) });
   } catch (error) {
     await finishRun('failed', { planId, message: messageOf(error) });
     throw error;
@@ -118,10 +120,13 @@ interface RunApplyPlanInput {
   sourcesDir: string;
   wikiDir: string;
   finishRun: (status: 'success' | 'failed', summary: Record<string, unknown>) => Promise<void>;
+  pageKeys?: string[];
 }
 
 async function runApplyPlan(input: RunApplyPlanInput): Promise<ApplyPlanResult> {
-  const { config, store, planId, baseDir, clock, sourcesDir, wikiDir, finishRun } = input;
+  const { config, store, planId, baseDir, clock, sourcesDir, wikiDir, finishRun, pageKeys } = input;
+  const selected = pageKeys ? new Set(pageKeys) : null;
+  const isSelected = (page: PlanPage) => pageNeedsWrite(page) && (selected === null || selected.has(page.pageKey));
 
   const persisted = await store.getPlan(planId);
   if (!persisted) throw new LintWikiError('NOT_FOUND', { details: { planId } });
@@ -158,9 +163,18 @@ async function runApplyPlan(input: RunApplyPlanInput): Promise<ApplyPlanResult> 
     throw new LintWikiError('PLAN_STALE', { details: { planId, files: drift } });
   }
 
+  if (selected) {
+    const known = new Set(plan.pages.filter((page) => pageNeedsWrite(page)).map((page) => page.pageKey));
+    const invalid = [...selected].filter((key) => !known.has(key));
+    if (invalid.length > 0 || selected.size === 0) {
+      await store.updatePlanStatus(planId, 'planned');
+      throw new LintWikiError('CONFIG_INVALID', { details: { field: 'pageKeys', invalid } });
+    }
+  }
+
   const pageDrift: string[] = [];
   for (const page of plan.pages) {
-    if (page.action === 'source_removed') continue;
+    if (page.action === 'source_removed' || !isSelected(page)) continue;
     const current = await readIfExists(safePagePath(wikiDir, page));
     const currentHash = current === undefined ? null : sha256(current);
     if (currentHash !== page.pageHashBefore) pageDrift.push(page.pagePath);
@@ -184,7 +198,7 @@ async function runApplyPlan(input: RunApplyPlanInput): Promise<ApplyPlanResult> 
   // ---- 阶段 A：写入文件 ----
   const writtenFiles: string[] = [];
   const skippedPages: ApplyPlanResult['skippedPages'] = [];
-  const writablePages = plan.pages.filter((page) => pageNeedsWrite(page) && page.nextPageText !== null);
+  const writablePages = plan.pages.filter((page) => isSelected(page) && page.nextPageText !== null);
   const journalRunId = randomUUID();
 
   if (writablePages.length > 0) {
@@ -204,6 +218,10 @@ async function runApplyPlan(input: RunApplyPlanInput): Promise<ApplyPlanResult> 
     for (const page of plan.pages) {
       if (page.action === 'skipped' || page.action === 'conflict' || page.action === 'source_removed') {
         skippedPages.push({ pageKey: page.pageKey, reason: page.reason ?? page.action });
+        continue;
+      }
+      if (pageNeedsWrite(page) && !isSelected(page)) {
+        skippedPages.push({ pageKey: page.pageKey, reason: '本次未勾选，保留待下次预览' });
         continue;
       }
       if (!pageNeedsWrite(page)) continue;
@@ -258,13 +276,17 @@ async function runApplyPlan(input: RunApplyPlanInput): Promise<ApplyPlanResult> 
         await store.upsertClaims(pageKey, blockKey, byBlock.get(blockKey) ?? [], { replace: true });
       }
     }
-    // repairIndex 描述磁盘，不等于来源已经写入 Wiki。恢复冲突来源的真实旧哈希，
-    // 否则冲突被跳过一轮后就会被误判为已同步。
-    for (const page of plan.pages) {
-      if (page.action !== 'conflict' && !(page.action === 'skipped' && page.reason === 'conflict')) continue;
+    // 还原来源哈希：冲突/skipped 页按原有逻辑恢复（防止手改被误判已同步）；
+    // 额外只对「本次未勾选的可写页」恢复旧哈希（或删除新来源记录），保证下次预览仍列出。
+    const deferredPages = plan.pages.filter(
+      (page) => page.action === 'conflict' || (page.action === 'skipped' && page.reason === 'conflict')
+        || (selected !== null && pageNeedsWrite(page) && !isSelected(page)),
+    );
+    for (const page of deferredPages) {
       for (const sourcePath of page.sourcePaths) {
         const previous = beforeRepair.get(sourcePath);
         if (previous) await store.upsertSource(previous);
+        else await store.deleteSource(sourcePath);
       }
     }
     for (const change of plan.changedSources.filter((item) => item.kind === 'deleted')) {

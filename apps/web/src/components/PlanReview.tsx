@@ -64,23 +64,61 @@ function DiffBody({ block }: { block: PlanBlockView }) {
   );
 }
 
-export function PlanReview({ plan, onApply, busy }: { plan: PlanView; onApply: () => void; busy: boolean }) {
+export function selectablePageKeys(plan: PlanView): string[] {
+  return plan.pages.filter((page) => page.action === 'create' || page.action === 'update').map((page) => page.pageKey);
+}
+
+export function PlanReview({ plan, onApply, busy }: { plan: PlanView; onApply: (pageKeys?: string[]) => void; busy: boolean }) {
   const actionable = plan.pages.filter((page) => page.action === 'create' || page.action === 'update');
   const blocked = plan.pages.filter((page) => page.action === 'conflict' || page.action === 'skipped');
+  const allKeys = selectablePageKeys(plan);
+  const [selected, setSelected] = useState<string[]>(allKeys);
+  // 预览刷新后计划 id/页面集合变化时，只保留仍然可写的已选项；新出现的可写页默认勾选。
+  const [seenKeys, setSeenKeys] = useState(allKeys);
+  if (seenKeys.join('\0') !== allKeys.join('\0')) {
+    const kept = selected.filter((key) => allKeys.includes(key));
+    const added = allKeys.filter((key) => !seenKeys.includes(key));
+    setSeenKeys(allKeys);
+    setSelected([...new Set([...kept, ...added])]);
+  }
+
+  const toggle = (pageKey: string) => {
+    setSelected((current) => current.includes(pageKey) ? current.filter((key) => key !== pageKey) : [...current, pageKey]);
+  };
+  const allSelected = selected.length === allKeys.length && allKeys.length > 0;
+  const unselectedCount = allKeys.length - selected.length;
 
   return (
     <section className="rounded-lg border border-slate-200 p-4">
-      <div className="flex items-center justify-between">
+      <div className="flex flex-wrap items-center justify-between gap-2">
         <h2 className="text-sm font-semibold">将要做出的变更</h2>
-        <button
-          type="button"
-          className="rounded bg-slate-900 px-3 py-1.5 text-xs text-white disabled:opacity-40"
-          disabled={busy || actionable.length === 0}
-          onClick={onApply}
-        >
-          {busy ? '正在应用…' : `应用变更（${actionable.length} 页）`}
-        </button>
+        <div className="flex items-center gap-3">
+          {allKeys.length > 1 && (
+            <button
+              type="button"
+              className="text-xs text-emerald-700 hover:underline disabled:opacity-40"
+              disabled={busy}
+              onClick={() => setSelected(allSelected ? [] : allKeys)}
+            >
+              {allSelected ? '取消全选' : '全选'}
+            </button>
+          )}
+          <button
+            type="button"
+            className="rounded bg-slate-900 px-3 py-1.5 text-xs text-white disabled:opacity-40"
+            disabled={busy || selected.length === 0}
+            onClick={() => onApply(selected.length === allKeys.length ? undefined : selected)}
+          >
+            {busy ? '正在应用…' : `应用变更（${selected.length} 页）`}
+          </button>
+        </div>
       </div>
+
+      {unselectedCount > 0 && (
+        <p className="mt-2 rounded bg-slate-50 p-2 text-xs text-slate-600">
+          已取消勾选 {unselectedCount} 个页面；本次不会写入它们，对应来源也不会标记为已同步，下次预览仍会列出。
+        </p>
+      )}
 
       <p className="mt-2 text-xs text-slate-500">
         已检查 {plan.scope.checkedPages} 个页面，未检查 {plan.scope.uncheckedPages} 个
@@ -121,10 +159,24 @@ export function PlanReview({ plan, onApply, busy }: { plan: PlanView; onApply: (
             </ul>
           </div>
         )}
-        {plan.pages.map((page) => (
-          <article key={page.pageKey} className="rounded border border-slate-200 p-3">
+        {plan.pages.map((page) => {
+          const canWrite = page.action === 'create' || page.action === 'update';
+          return (
+          <article key={page.pageKey} className={`rounded border border-slate-200 p-3 ${canWrite && !selected.includes(page.pageKey) ? 'opacity-60' : ''}`}>
             <div className="flex items-center justify-between text-xs">
-              <span className="font-medium">{page.pageKey}</span>
+              {canWrite ? (
+                <label className="flex items-center gap-2 font-medium">
+                  <input
+                    type="checkbox"
+                    checked={selected.includes(page.pageKey)}
+                    disabled={busy}
+                    onChange={() => toggle(page.pageKey)}
+                  />
+                  {page.pageKey}
+                </label>
+              ) : (
+                <span className="font-medium">{page.pageKey}</span>
+              )}
               <span className="text-slate-500">{pageActionLabel(page.action)}</span>
             </div>
             {page.reason && <p className="mt-1 text-xs text-amber-700">{pageReasonLabel(page.reason)}</p>}
@@ -132,7 +184,8 @@ export function PlanReview({ plan, onApply, busy }: { plan: PlanView; onApply: (
               <DiffBody key={block.blockKey} block={block} />
             ))}
           </article>
-        ))}
+          );
+        })}
       </div>
 
       {blocked.length > 0 && (

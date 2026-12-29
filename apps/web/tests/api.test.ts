@@ -126,6 +126,8 @@ describe('Web API 客户端', () => {
     const api = createApi({ token: 't' });
     await api.apply('p1');
     expect(JSON.parse(String(calls[0]?.init.body))).toEqual({ confirm: true });
+    await api.apply('p1', ['a', 'b']);
+    expect(JSON.parse(String(calls[1]?.init.body))).toEqual({ confirm: true, pageKeys: ['a', 'b'] });
   });
 });
 

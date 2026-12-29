@@ -235,10 +235,14 @@ export function App() {
   }
 
   /** 应用当前计划；apply 的 200 不等于全部完成，返回值必须被解读成提示。 */
-  async function applyPlan(planId: string) {
-    const result = (await api.apply(planId)) as Parameters<typeof applyOutcomeNotice>[0];
+  async function applyPlan(planId: string, pageKeys?: string[]) {
+    const result = (await api.apply(planId, pageKeys)) as Parameters<typeof applyOutcomeNotice>[0];
     setPlan(null);
-    await refresh(applyOutcomeNotice(result) ?? '变更已应用。若误改，可点上方「撤销上次应用」回退本次写入。');
+    const partialNote = applyOutcomeNotice(result);
+    const defaultNote = pageKeys && pageKeys.length > 0
+      ? `已应用勾选的 ${pageKeys.length} 个页面，其余页面留待下次预览。若误改，可点上方「撤销上次应用」回退本次写入。`
+      : '变更已应用。若误改，可点上方「撤销上次应用」回退本次写入。';
+    await refresh(partialNote ?? defaultNote);
   }
 
   /** 批量处理选中的待办（accept / mute / defer），完成后清理已不在 open 列表的选择。 */
@@ -503,7 +507,7 @@ export function App() {
         <PlanReview
           plan={plan}
           busy={phase.kind === 'busy'}
-          onApply={() => void guard('应用变更', () => applyPlan(plan.id))}
+          onApply={(pageKeys) => void guard('应用变更', () => applyPlan(plan.id, pageKeys))}
         />
       )}
 

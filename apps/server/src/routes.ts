@@ -511,8 +511,15 @@ async function getPlan(workspace: Workspace, planId: string): Promise<ApiResult>
 }
 
 async function apply(workspace: Workspace, planId: string, body: unknown): Promise<ApiResult> {
-  const request = (body ?? {}) as { confirm?: boolean };
+  const request = (body ?? {}) as { confirm?: boolean; pageKeys?: unknown };
   if (request.confirm !== true) return fail('CONFIG_INVALID', { field: 'confirm' });
+  let pageKeys: string[] | undefined;
+  if (request.pageKeys !== undefined) {
+    if (!Array.isArray(request.pageKeys) || !request.pageKeys.every((key) => typeof key === 'string')) {
+      return fail('CONFIG_INVALID', { field: 'pageKeys', reason: 'pageKeys 必须是页面名称字符串数组。' });
+    }
+    pageKeys = [...new Set(request.pageKeys)];
+  }
 
   // 写入前保存本次将覆盖页面的原文快照，供「撤销上一次应用」使用；
   // 若 apply 未实际写入文件或抛错，立即丢弃快照，避免留下未生效的可撤销项。
@@ -522,7 +529,8 @@ async function apply(workspace: Workspace, planId: string, body: unknown): Promi
     try {
       const parsed = JSON.parse(stored.json) as { pages?: Array<{ action?: string; pagePath?: string; nextPageText?: string }> };
       const targets = (parsed.pages ?? [])
-        .filter((page) => (page.action === 'create' || page.action === 'update') && typeof page.pagePath === 'string' && typeof page.nextPageText === 'string')
+        .filter((page) => (page.action === 'create' || page.action === 'update') && typeof page.pagePath === 'string' && typeof page.nextPageText === 'string'
+          && (!pageKeys || pageKeys.includes((page as { pageKey?: string }).pageKey ?? '')))
         .map((page) => ({ path: page.pagePath as string, afterText: page.nextPageText as string }));
       snapshotId = await captureUndoSnapshot(workspace, targets);
     } catch {
@@ -536,6 +544,7 @@ async function apply(workspace: Workspace, planId: string, body: unknown): Promi
       store: workspace.store,
       planId,
       baseDir: workspace.root,
+      ...(pageKeys ? { pageKeys } : {}),
     });
     if (result.writtenFiles.length === 0 || result.recoveryStatus !== 'completed') {
       await discardUndoSnapshot(workspace, snapshotId);
