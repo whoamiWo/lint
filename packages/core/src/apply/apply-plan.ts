@@ -451,6 +451,7 @@ async function runApplyPlan(input: RunApplyPlanInput): Promise<ApplyPlanResult> 
   await finishRun('success', {
     planId,
     writtenFiles: writtenFiles.length,
+    files: writtenFiles,
     skippedPages: skippedPages.length,
     issuesCreated: issues.created,
   });

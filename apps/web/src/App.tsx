@@ -16,6 +16,7 @@ import { SourceSnippetDrawer, type SourceSnippetState } from './components/Sourc
 import { PageDetail, type LinkGraphView, type PageView } from './components/PageDetail';
 import { PlanReview, type PlanView } from './components/PlanReview';
 import { StatusBar, type StatusSummary } from './components/StatusBar';
+import { RecentOperations } from './components/RecentOperations';
 import { loadOverview, overviewNotice } from './overview';
 import { applyOutcomeNotice } from './plan-view';
 import { describeFailure } from './error-phase';
@@ -341,6 +342,13 @@ export function App() {
         onRefresh={() => void guard('刷新', refresh)}
         onOpenWiki={() => void guard('打开 Wiki', async () => { await api.open({ target: 'wiki' }); })}
       />
+
+      {!status.needsInit && (
+        <RecentOperations
+          runs={status.recentRuns}
+          onOpenPage={(pageKey) => void guard('打开页面', () => openPage(pageKey))}
+        />
+      )}
 
       {sourceChanges && (
         <SourceChangeBanner

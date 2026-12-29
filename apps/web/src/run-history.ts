@@ -62,3 +62,42 @@ export function describeLastRun(runs: readonly RunView[] | undefined, now: Date)
   }
   return `${ago}${action}`;
 }
+
+/** 一次运行涉及的页面 pageKey 列表（从写入/回退文件名推导，去掉 .md）。 */
+export function runPageKeys(run: RunView): string[] {
+  const files = Array.isArray(run.summary?.files) ? run.summary.files : [];
+  return [...new Set(files
+    .filter((file): file is string => typeof file === 'string' && file.endsWith('.md'))
+    .map((file) => file.slice(0, -'.md'.length)))];
+}
+
+export interface TimelineEntry {
+  id: string;
+  action: string;
+  outcome: string;
+  ago: string;
+  failed: boolean;
+  pages: string[];
+}
+
+/** 把运行记录转成「最近操作」时间线条目：中文动作 + 结果 + 相对时间 + 可打开页面。 */
+export function runTimelineEntries(runs: readonly RunView[] | undefined, now: Date, limit = 6): TimelineEntry[] {
+  if (!runs) return [];
+  return [...runs]
+    .sort((left, right) => right.startedAt.localeCompare(left.startedAt))
+    .slice(0, limit)
+    .map((run) => {
+      const ago = describeAgo(run.startedAt, now);
+      const action = run.summary?.kind === 'undo' ? '撤销上次应用' : (MODE_LABEL[run.mode] ?? '运行操作').replace(/了/, '');
+      const failed = run.status === 'failed';
+      const written = countOf(run.summary, ['writtenFiles', 'undoneFiles']);
+      const outcome = failed
+        ? '失败'
+        : run.status === 'running'
+          ? '进行中'
+          : written !== undefined && run.mode === 'apply'
+            ? `涉及 ${written} 个页面`
+            : '已完成';
+      return { id: run.id, action, outcome, ago, failed, pages: runPageKeys(run) };
+    });
+}

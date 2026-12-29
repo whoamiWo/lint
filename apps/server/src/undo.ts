@@ -212,7 +212,7 @@ export async function undoLastApply(workspace: Workspace): Promise<{ undoneFiles
     startedAt: now,
     finishedAt: now,
     status: 'success',
-    summary: { kind: 'undo', undoneFiles: undoneFiles.length },
+    summary: { kind: 'undo', undoneFiles: undoneFiles.length, files: undoneFiles },
   };
   await workspace.store.startRun(run);
   await workspace.store.finishRun(run.id, 'success', run.summary);
