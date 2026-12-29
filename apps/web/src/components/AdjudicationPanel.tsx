@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import type { IssueView } from './IssueList';
 import { DECISION_LABELS, canSubmitDecision, emptyDecisionDraft, type DecisionValue } from '../adjudication-view';
+import { issueLocationText, issueLocationTitle } from '../block-labels';
 
 const DECISIONS = (Object.keys(DECISION_LABELS) as DecisionValue[]).map((value) => ({
   value,
@@ -33,9 +34,8 @@ export function AdjudicationPanel({
       <p className="mt-2 text-sm">{issue.message}</p>
       <p className="mt-1 text-xs text-slate-600">建议：{issue.hint}</p>
       <pre className="mt-2 overflow-auto rounded bg-slate-50 p-2 text-[11px]">{issue.evidence}</pre>
-      <p className="mt-2 text-xs text-slate-500">
-        位置：{issue.pageKey}
-        {issue.blockKey ? ` · ${issue.blockKey}` : ''}:{issue.line}
+      <p className="mt-2 text-xs text-slate-500" title={issueLocationTitle(issue.pageKey, issue.blockKey, issue.line)}>
+        位置：{issueLocationText(issue.pageKey, issue.blockKey, issue.line)}
       </p>
 
       <div className="mt-3 space-y-1">

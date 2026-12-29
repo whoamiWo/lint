@@ -32,7 +32,7 @@ import { buildFallbackOrQuery, buildPrefixMatchQuery, rankWithTitleBoost } from 
 import { toHits } from '@lintwiki/core/search/search';
 import type { AdjudicationDecision, AdjudicationRequest } from '@lintwiki/core/adjudication/types';
 import type { BlockProvenanceRecord, LintIssueStatus } from '@lintwiki/core/ports/store';
-import { openFailed, resolveOpenTarget, openAtLine, type OpenTarget } from './open.js';
+import { openFailed, readSourceSnippet, resolveOpenTarget, openAtLine, type OpenTarget } from './open.js';
 import { captureUndoSnapshot, discardUndoSnapshot, getUndoStatus, undoLastApply } from './undo.js';
 import type { Workspace } from './workspace.js';
 import { initializeWorkspace, refreshWorkspaceState } from './workspace.js';
@@ -142,6 +142,14 @@ export async function handleApi(
   }
 
   if (method === 'GET' && path === '/api/status') return status(workspace);
+  if (method === 'GET' && path === '/api/source-snippet') {
+    const sourcePath = query.get('path') ?? undefined;
+    const lineParam = query.get('line');
+    const line = lineParam !== null && /^\d+$/.test(lineParam) ? Number(lineParam) : undefined;
+    const result = readSourceSnippet(workspace, sourcePath, line);
+    if (!result.ok) return fail('CONFIG_INVALID', { reason: result.reason });
+    return ok(result.snippet);
+  }
   // 恢复接口会删临时文件、改 journal，必须落在 needsInit 门禁之后。
   if (method === 'GET' && path === '/api/recovery') return listRecovery(workspace);
   if (method === 'POST' && path.startsWith('/api/recovery/') && path.endsWith('/recover')) {
@@ -169,6 +177,7 @@ export async function handleApi(
     if (pageKey === undefined) return fail('CONFIG_INVALID', { reason: '页面标识包含非法编码。' });
     return getPage(workspace, pageKey);
   }
+  if (method === 'GET' && path === '/api/source-status') return sourceStatus(workspace);
   if (method === 'POST' && path === '/api/scan') return scan(workspace);
   if (method === 'POST' && path === '/api/preview') return preview(workspace);
   if (method === 'POST' && path === '/api/sample') return loadSample(workspace);
@@ -449,10 +458,12 @@ async function getPage(workspace: Workspace, pageKey: string): Promise<ApiResult
   return ok(page);
 }
 
-async function scan(workspace: Workspace): Promise<ApiResult> {
-  // 只读扫描磁盘，不覆写 sources.contentHash：
-  // preview 靠 contentHash 判断「来源变了但还没编译」，若扫描就更新哈希，
-  // 扫描完再预览会显示「无变化」，用户永远编不进这次修改。
+/**
+ * 只读比较磁盘与索引，返回待编译的来源变化。
+ * 不覆写 sources.contentHash：preview 靠 contentHash 判断「来源变了但还没编译」，
+ * 若扫描就更新哈希，扫描完再预览会显示「无变化」，用户永远编不进这次修改。
+ */
+async function sourceChangeSummary(workspace: Workspace) {
   const { scanMarkdown } = await import('@lintwiki/core');
   const files = await scanMarkdown(workspace.sourcesDir, { ignore: workspace.config.ignore });
   const known = await workspace.store.listSources();
@@ -467,9 +478,20 @@ async function scan(workspace: Workspace): Promise<ApiResult> {
     return item !== undefined && item.pageKey !== null && item.contentHash !== file.contentHash;
   }).length;
   const deleted = known.filter((item) => !seen.has(item.path)).length;
+  return { scanned: files.length, added, modified, deleted };
+}
+
+/** 自动发现来源变更：只读轮询接口，不写 Wiki、不跑会落库的检查。 */
+async function sourceStatus(workspace: Workspace): Promise<ApiResult> {
+  const summary = await sourceChangeSummary(workspace);
+  return ok({ ok: true, ...summary, pending: summary.added + summary.modified + summary.deleted });
+}
+
+async function scan(workspace: Workspace): Promise<ApiResult> {
+  const summary = await sourceChangeSummary(workspace);
   const { runLintSuite } = await import('@lintwiki/core/lint/run-suite');
   await runLintSuite({ config: workspace.config, store: workspace.store, baseDir: workspace.root }).catch(() => undefined);
-  return ok({ ok: true, scanned: files.length, added, modified, deleted });
+  return ok({ ok: true, ...summary });
 }
 
 async function preview(workspace: Workspace): Promise<ApiResult> {

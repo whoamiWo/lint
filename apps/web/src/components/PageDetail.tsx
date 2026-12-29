@@ -1,4 +1,7 @@
+import { useState } from 'react';
 import { groupLinks } from '../page-extras';
+import { blockKeyLabel } from '../block-labels';
+import { MarkdownView } from './MarkdownView';
 
 export interface BlockView {
   key: string;
@@ -45,6 +48,7 @@ export function PageDetail({
   onOpenSource,
   graph,
   onOpenPage,
+  knownPageKeys,
 }: {
   page: PageView;
   onClose: () => void;
@@ -52,7 +56,9 @@ export function PageDetail({
   onOpenSource?: (sourcePath: string, line?: number) => void;
   graph?: LinkGraphView | null;
   onOpenPage?: (pageKey: string) => void;
+  knownPageKeys?: string[];
 }) {
+  const [showRaw, setShowRaw] = useState(false);
   const outgoing = graph ? [...new Set(graph.edges.filter((e) => e.from === page.pageKey).map((e) => e.to))] : [];
   const incoming = graph ? [...new Set(graph.edges.filter((e) => e.to === page.pageKey).map((e) => e.from))] : [];
   return (
@@ -81,7 +87,7 @@ export function PageDetail({
             {page.blocks.length === 0 && <li className="text-amber-700">没有自动生成区域</li>}
             {page.blocks.map((block) => (
               <li key={block.key} className="rounded bg-slate-50 p-2">
-                <div>{block.key} · 第 {block.startLine}–{block.endLine} 行</div>
+                <div title={block.key}>{blockKeyLabel(block.key)}区块 · 第 {block.startLine}–{block.endLine} 行</div>
                 {block.provenance && (
                   <div className="mt-1 text-[11px] text-slate-500">
                     生成方式：{block.provenance.provider}
@@ -156,7 +162,7 @@ export function PageDetail({
           <ul className="mt-2 space-y-1 text-xs text-amber-900">
             {page.issues.map((issue) => (
               <li key={issue.id}>
-                第 {issue.line} 行{issue.blockKey ? ` · ${issue.blockKey}` : ''}：{issue.message}
+                第 {issue.line} 行{issue.blockKey ? ` · ${blockKeyLabel(issue.blockKey)}区块` : ''}：{issue.message}
               </li>
             ))}
           </ul>
@@ -229,9 +235,30 @@ export function PageDetail({
         </div>
       )}
 
-      <pre className="mt-3 max-h-80 overflow-auto rounded bg-slate-50 p-3 text-[11px] leading-relaxed">
-        {page.content}
-      </pre>
+      <div className="mt-4 flex items-center justify-between">
+        <h3 className="text-xs font-medium text-slate-700">页面正文</h3>
+        <button
+          type="button"
+          className="text-[11px] text-slate-500 hover:underline"
+          onClick={() => setShowRaw((value) => !value)}
+        >
+          {showRaw ? '返回渲染视图' : '查看原文'}
+        </button>
+      </div>
+      {showRaw ? (
+        <pre className="mt-2 max-h-96 overflow-auto rounded bg-slate-50 p-3 text-[11px] leading-relaxed">
+          {page.content}
+        </pre>
+      ) : (
+        <div className="mt-2 max-h-96 overflow-auto rounded border border-slate-100 bg-white p-3">
+          <MarkdownView
+            content={page.content}
+            pageKey={page.pageKey}
+            knownPageKeys={knownPageKeys ?? []}
+            {...(onOpenPage ? { onOpenPage } : {})}
+          />
+        </div>
+      )}
     </section>
   );
 }

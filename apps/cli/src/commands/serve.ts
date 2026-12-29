@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto';
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
 import { execFile } from 'node:child_process';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
@@ -59,19 +59,69 @@ export async function openBrowser(url: string): Promise<void> {
   throw lastError;
 }
 
+function nodeVersionSatisfies(version: string, minimum = '22.19.0'): boolean {
+  const current = version.split('.').map((part) => Number.parseInt(part, 10));
+  const required = minimum.split('.').map((part) => Number.parseInt(part, 10));
+  for (let index = 0; index < 3; index += 1) {
+    const diff = (current[index] ?? 0) - (required[index] ?? 0);
+    if (diff !== 0) return diff > 0;
+  }
+  return true;
+}
+
 /**
  * 只做本地运行时自检，不启动长驻服务。
- * 检查工作区配置、SQLite 可读写和 Web 构建产物（若存在）。
+ * 检查 Node 版本、工作区可写、SQLite 可读写和 Web 构建产物完整性。
  */
 export async function runSelfCheck(options: Pick<ServeCommandOptions, 'cwd' | 'out' | 'webRoot'>): Promise<number> {
+  const failures: string[] = [];
+  const nodeVersion = process.versions.node;
+  if (nodeVersionSatisfies(nodeVersion)) {
+    options.out(`Node 运行时：v${nodeVersion}（通过）\n`);
+  } else {
+    options.out(`Node 运行时：v${nodeVersion} 版本过低，需要 22.19.0 或更高。\n`);
+    failures.push('Node 运行时');
+  }
+
   const workspace = await openWorkspace(options.cwd);
   try {
+    const probe = join(workspace.root, `.lintwiki-self-check-${process.pid}.tmp`);
+    try {
+      writeFileSync(probe, 'ok', 'utf8');
+      unlinkSync(probe);
+      options.out('工作区可写：正常\n');
+    } catch (error) {
+      options.out(`工作区可写：失败（${error instanceof Error ? error.message : String(error)}）\n`);
+      failures.push('工作区可写');
+    }
+
     await workspace.store.listSources();
     await workspace.store.listIssues();
-    const webRoot = options.webRoot ?? join(options.cwd, 'apps', 'web', 'dist');
-    options.out(`工作区：${workspace.root}\n`);
     options.out('SQLite：正常\n');
-    options.out(existsSync(webRoot) ? 'Web 资源：已找到\n' : 'Web 资源：未找到（仅 API 模式）\n');
+
+    const webRoot = options.webRoot ?? join(options.cwd, 'apps', 'web', 'dist');
+    if (existsSync(webRoot)) {
+      const index = join(webRoot, 'index.html');
+      if (existsSync(index) && readFileSync(index, 'utf8').includes('id="root"')) {
+        options.out('Web 资源：正常\n');
+      } else {
+        options.out(`Web 资源：目录存在但缺少有效的 index.html（${index}）。请重新解压完整发布包。\n`);
+        failures.push('Web 资源');
+      }
+    } else if (options.webRoot) {
+      options.out(
+        `Web 资源：未找到（${webRoot}）。请重新解压完整发布包，确保 web 文件夹与 lintwiki.mjs 在同一目录。\n`,
+      );
+      failures.push('Web 资源');
+    } else {
+      options.out('Web 资源：未找到（仅 API 模式）\n');
+    }
+
+    options.out(`工作区：${workspace.root}\n`);
+    if (failures.length > 0) {
+      options.out(`自检未通过：${failures.join('、')}。请按上面的提示处理后重试。\n`);
+      return 1;
+    }
     options.out('自检通过。\n');
     return 0;
   } finally {

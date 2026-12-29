@@ -41,7 +41,7 @@ export function ClaimPanel({
         </span>
       </div>
       <p className="mt-1 text-[11px] text-slate-500">
-        接受后会出现在页面 entries 区块；驳回后不再出现。裁决记录写入 JSONL，删除索引也不会丢失。
+        接受后会出现在页面的条目区块；驳回后不再出现。处理结果保存在本地记录中，删除索引也不会丢失。
       </p>
       <ul className="mt-3 space-y-2">
         {claims.map((claim) => (

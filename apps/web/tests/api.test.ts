@@ -111,10 +111,12 @@ describe('Web API 客户端', () => {
     const api = createApi({ token: 't' });
     await api.pages();
     await api.scan();
+    await api.sourceStatus();
     await api.loadSample();
     expect(calls.map((item) => `${item.init.method ?? 'GET'} ${item.url}`)).toEqual([
       'GET /api/pages',
       'POST /api/scan',
+      'GET /api/source-status',
       'POST /api/sample',
     ]);
   });

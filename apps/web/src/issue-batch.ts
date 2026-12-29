@@ -36,3 +36,25 @@ export const BATCH_DECISION_LABEL: Record<BatchDecision, string> = {
   mute: '不再提示',
   defer: '暂缓处理',
 };
+
+/**
+ * 批量二次确认的状态流转：
+ * - 第一次点某按钮 → 进入该按钮确认态；
+ * - 再点同一按钮 → 返回 next=null 且 run=true（执行）；
+ * - 点另一批量按钮 → 切换到新按钮确认态（不执行）；
+ * - 点击确认区外任意位置、勾选变化、按 Escape → 清空确认。
+ */
+export function batchConfirmTransition(
+  current: BatchDecision | null,
+  event: { type: 'button'; decision: BatchDecision } | { type: 'outside' } | { type: 'selection-changed' } | { type: 'escape' },
+): { confirming: BatchDecision | null; run: boolean } {
+  switch (event.type) {
+    case 'button':
+      if (current === event.decision) return { confirming: null, run: true };
+      return { confirming: event.decision, run: false };
+    case 'outside':
+    case 'selection-changed':
+    case 'escape':
+      return { confirming: null, run: false };
+  }
+}

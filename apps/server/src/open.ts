@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process';
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync, statSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { isRealPathWithin, isWithinPath } from '@lintwiki/core/fs/path-guard';
 import { LintWikiError } from '@lintwiki/core';
@@ -57,6 +57,63 @@ export function resolveOpenTarget(
   if (!existsSync(path)) return { ok: false, reason: '目标不存在，请先生成内容。' };
   if (!isRealPathWithin(workspace.root, path)) return { ok: false, reason: '目标不在工作区内。' };
   return { ok: true, path };
+}
+
+export interface SourceSnippetLine {
+  number: number;
+  text: string;
+  current: boolean;
+}
+
+export interface SourceSnippet {
+  path: string;
+  line: number;
+  startLine: number;
+  endLine: number;
+  totalLines: number;
+  lines: SourceSnippetLine[];
+}
+
+/**
+ * 读取来源文件在指定行附近的片段，供界面内直接查看（无需配置编辑器）。
+ * 路径校验复用 resolveOpenTarget，只允许 sourcesDir 内的相对路径。
+ */
+export function readSourceSnippet(
+  workspace: Workspace,
+  sourcePath: string | undefined,
+  line: unknown,
+  radius = 3,
+): { ok: true; snippet: SourceSnippet } | { ok: false; reason: string } {
+  const resolved = resolveOpenTarget(workspace, 'source', undefined, sourcePath);
+  if (!resolved.ok) return resolved;
+  try {
+    if (!statSync(resolved.path).isFile()) return { ok: false, reason: '来源路径不是文件。' };
+    const text = readFileSync(resolved.path, 'utf8');
+    const lines = text.replace(/\r\n?/g, '\n').split('\n');
+    if (lines.length > 1 && lines[lines.length - 1] === '') lines.pop();
+    const totalLines = lines.length;
+    const requested = typeof line === 'number' && Number.isInteger(line) && line >= 1 ? line : 1;
+    const currentLine = Math.min(Math.max(requested, 1), Math.max(totalLines, 1));
+    const startLine = Math.max(1, currentLine - radius);
+    const endLine = Math.min(totalLines, currentLine + radius);
+    const snippetLines: SourceSnippetLine[] = [];
+    for (let number = startLine; number <= endLine; number += 1) {
+      snippetLines.push({ number, text: lines[number - 1] ?? '', current: number === currentLine });
+    }
+    return {
+      ok: true,
+      snippet: {
+        path: sourcePath ?? '',
+        line: currentLine,
+        startLine,
+        endLine,
+        totalLines,
+        lines: snippetLines,
+      },
+    };
+  } catch {
+    return { ok: false, reason: '无法读取来源文件，请检查文件权限。' };
+  }
 }
 
 /** 行号仅用于拼进编辑器的 argv 参数（或回退提示），绝不拼进 shell 字符串。 */

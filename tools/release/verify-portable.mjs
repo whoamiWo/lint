@@ -226,9 +226,25 @@ async function main() {
     );
     await writeFile(join(workspace, 'sources', 'cache.md'), '# 缓存策略\n\n## 要点\n- Redis 缓存十分钟过期。\n');
 
-    const selfCheck = expectOk(run(appDir, ['serve', '--self-check', '--root', workspace]), 'serve --self-check');
+    const selfCheck = expectOk(
+      run(appDir, ['serve', '--self-check', '--root', workspace, '--web-root', join(appDir, 'web')]),
+      'serve --self-check',
+    );
     assert(selfCheck.includes('自检通过'), `serve --self-check 输出不含「自检通过」：\n${selfCheck}`);
+    assert(selfCheck.includes('Web 资源：正常'), `serve --self-check 未确认 Web 资源：\n${selfCheck}`);
     report.push(['serve --self-check', '通过']);
+
+    const missingWeb = run(appDir, [
+      'serve',
+      '--self-check',
+      '--root', workspace,
+      '--web-root', join(workspace, 'no-such-web'),
+    ]);
+    assert(
+      missingWeb.code !== 0 && missingWeb.stdout.includes('Web 资源：未找到'),
+      `Web 资源缺失时自检未失败：code=${missingWeb.code}\n${missingWeb.stdout}${missingWeb.stderr}`,
+    );
+    report.push(['Web 资源缺失时自检拒绝启动', '通过']);
 
     const plan = JSON.parse(expectOk(run(appDir, ['preview', '--json', '--root', workspace]), 'preview'));
     assert(plan.pages.length === 1, `preview 页面数 ${plan.pages.length}，预期 1`);

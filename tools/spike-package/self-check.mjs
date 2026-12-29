@@ -46,9 +46,10 @@ export default async function selfCheck(dir) {
     const results = [];
     results.push(['--version', run(dir, ['--version']).trim()]);
 
-    const selfCheckOut = run(dir, ['serve', '--self-check', '--root', workspace]);
+    const selfCheckOut = run(dir, ['serve', '--self-check', '--root', workspace, '--web-root', join(dir, 'web')]);
     if (!selfCheckOut.includes('自检通过')) throw new Error(`自检未通过：\n${selfCheckOut}`);
-    results.push(['--self-check', '通过']);
+    if (!selfCheckOut.includes('Web 资源：正常')) throw new Error(`自检未确认 Web 资源完整：\n${selfCheckOut}`);
+    results.push(['--self-check', '通过（含 Web 资源完整性）']);
 
     const planJson = JSON.parse(run(dir, ['preview', '--json', '--root', workspace]));
     if (planJson.pages.length !== 1) throw new Error('预览未产生预期页面');

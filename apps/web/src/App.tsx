@@ -10,6 +10,9 @@ import { IssueList, type IssueView } from './components/IssueList';
 import { PageList } from './components/PageList';
 import { showEmptyWorkspaceGuide } from './page-nav';
 import { describeScanResult } from './source-status';
+import { sameSourceChanges, SOURCE_WATCH_INTERVAL_MS, type SourceChanges } from './source-watch';
+import { SourceChangeBanner } from './components/SourceChangeBanner';
+import { SourceSnippetDrawer, type SourceSnippetState } from './components/SourceSnippetDrawer';
 import { PageDetail, type LinkGraphView, type PageView } from './components/PageDetail';
 import { PlanReview, type PlanView } from './components/PlanReview';
 import { StatusBar, type StatusSummary } from './components/StatusBar';
@@ -42,8 +45,12 @@ export function App() {
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [activeIssueIndex, setActiveIssueIndex] = useState(-1);
   const [undoAvailable, setUndoAvailable] = useState(false);
+  const [sourceChanges, setSourceChanges] = useState<SourceChanges | null>(null);
+  const [sourceSnippet, setSourceSnippet] = useState<SourceSnippetState | null>(null);
+  const sourceSnippetRequest = useRef(0);
 
   const api = useMemo(() => createApi({ token }), [token]);
+  const knownPageKeys = useMemo(() => pages.map((item) => item.pageKey), [pages]);
 
   useEffect(() => {
     // token 只从一次性启动 URL 读取，随后立即清除地址栏，不写 localStorage。
@@ -71,6 +78,7 @@ export function App() {
       setRecovery([]);
       setPages([]);
       setUndoAvailable(false);
+      setSourceChanges(null);
       return;
     }
     const openIssues = (bundle.issues as unknown as IssueView[]).filter((issue) => issue.status === 'open');
@@ -81,6 +89,10 @@ export function App() {
     setConflicts(bundle.conflicts as ConflictView[]);
     setRecovery(bundle.recovery as unknown as RecoveryReportView[]);
     setPages(bundle.pages);
+    void api.sourceStatus().then((result) => {
+      const next = { added: result.added, modified: result.modified, deleted: result.deleted };
+      setSourceChanges((previous) => (sameSourceChanges(previous, next) ? previous : next));
+    }).catch(() => undefined);
     // 单个区块拉取失败时只提示那一块，其他区块照常展示。
     setNotice(overviewNotice(bundle.sectionErrors, operationNotice));
   }, [api]);
@@ -90,6 +102,30 @@ export function App() {
     void refresh().catch(handleFailure);
   }, [connected, refresh, handleFailure]);
 
+  // 自动发现来源变更：定时只读检查 sources 目录，并在窗口重新获得焦点时立刻检查。
+  // 只更新提示条，绝不自动预览或写入；页面隐藏时暂停，避免后台空转。
+  useEffect(() => {
+    if (!connected || status.needsInit !== false) return;
+    let cancelled = false;
+    const poll = () => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+      void api.sourceStatus().then((result) => {
+        if (cancelled) return;
+        const next = { added: result.added, modified: result.modified, deleted: result.deleted };
+        setSourceChanges((previous) => (sameSourceChanges(previous, next) ? previous : next));
+      }).catch((error: unknown) => {
+        if (!cancelled && error instanceof ApiError && error.status === 401) handleFailure(error);
+      });
+    };
+    const timer = window.setInterval(poll, SOURCE_WATCH_INTERVAL_MS);
+    window.addEventListener('focus', poll);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+      window.removeEventListener('focus', poll);
+    };
+  }, [api, connected, status.needsInit, handleFailure]);
+
   async function guard(what: string, work: () => Promise<void>) {
     setPhase({ kind: 'busy', what });
     try {
@@ -98,6 +134,11 @@ export function App() {
     } catch (error) {
       handleFailure(error);
     }
+  }
+
+  async function previewChanges() {
+    const result = await api.preview();
+    setPlan({ id: result.planId, ...(result.plan as unknown as PlanView) });
   }
 
   /** 打开页面（搜索结果、问题列表）时清掉另一侧详情：两者共用右栏，残留会把新内容挡住。 */
@@ -111,6 +152,45 @@ export function App() {
     ]);
     setPage(detail as PageView);
     setLinkGraph(graph);
+  }
+
+  /** 界面内查看来源片段；连续点击时只采用最后一次请求的结果。 */
+  async function openSourceSnippet(sourcePath: string, line?: number) {
+    const requestId = sourceSnippetRequest.current + 1;
+    sourceSnippetRequest.current = requestId;
+    const base = { sourcePath, ...(line !== undefined ? { line } : {}) };
+    setSourceSnippet({ ...base, loading: true });
+    try {
+      const snippet = await api.getSourceSnippet(sourcePath, line);
+      if (sourceSnippetRequest.current !== requestId) return;
+      setSourceSnippet({ ...base, loading: false, snippet });
+    } catch (error) {
+      if (sourceSnippetRequest.current !== requestId) return;
+      setSourceSnippet({ ...base, loading: false, error: describeFailure(error).message });
+    }
+  }
+
+  /** 抽屉里的「用系统编辑器打开」：仍走原有 /api/open，并保留定位行号的提示。 */
+  function openSourceExternally() {
+    if (!sourceSnippet) return;
+    const { sourcePath, line } = sourceSnippet;
+    void guard('打开来源文件', async () => {
+      setSourceSnippet((current) => (current ? { ...current, opening: true } : current));
+      try {
+        const result = await api.open({
+          target: 'source',
+          sourcePath,
+          ...(line !== undefined ? { line } : {}),
+        });
+        setNotice(
+          result.mode === 'line' && line
+            ? `已在编辑器中定位到 ${sourcePath}:${line}（若窗口未自动置顶，请检查任务栏）。`
+            : `已用默认程序打开 ${sourcePath}，请手动跳转到第 ${line ?? 1} 行（设置环境变量 LINTWIKI_EDITOR=code 可自动定位行号）。`,
+        );
+      } finally {
+        setSourceSnippet((current) => (current ? { ...current, opening: false } : current));
+      }
+    });
   }
 
   /** 一键示例：写入示例 Markdown（不覆盖已有同名文件），随后刷新并给出下一步提示。 */
@@ -258,6 +338,14 @@ export function App() {
         onOpenWiki={() => void guard('打开 Wiki', async () => { await api.open({ target: 'wiki' }); })}
       />
 
+      {sourceChanges && (
+        <SourceChangeBanner
+          changes={sourceChanges}
+          busy={phase.kind === 'busy'}
+          onPreview={() => void guard('预览变更', previewChanges)}
+        />
+      )}
+
       {notice && (
         <div className="rounded border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
           {notice}
@@ -297,12 +385,7 @@ export function App() {
           type="button"
           className="rounded border border-slate-300 px-3 py-1.5"
           disabled={phase.kind === 'busy'}
-          onClick={() =>
-            void guard('预览变更', async () => {
-              const result = await api.preview();
-              setPlan({ id: result.planId, ...(result.plan as unknown as PlanView) });
-            })
-          }
+          onClick={() => void guard('预览变更', previewChanges)}
         >
           预览变更
         </button>
@@ -488,21 +571,11 @@ export function App() {
           <PageDetail
             page={page}
             graph={linkGraph}
+            knownPageKeys={knownPageKeys}
             onOpenPage={(key) => void guard('打开关联页面', () => openPage(key))}
             onClose={() => setPage(null)}
             onOpenSources={() => void guard('打开来源目录', async () => { await api.open({ target: 'sources' }); })}
-            onOpenSource={(sourcePath, line) => void guard('打开来源文件', async () => {
-              const result = await api.open({
-                target: 'source',
-                sourcePath,
-                ...(line !== undefined ? { line } : {}),
-              });
-              setNotice(
-                result.mode === 'line' && line
-                  ? `已在编辑器中定位到 ${sourcePath}:${line}（若窗口未自动置顶，请检查任务栏）。`
-                  : `已用默认程序打开 ${sourcePath}，请手动跳转到第 ${line ?? 1} 行（设置环境变量 LINTWIKI_EDITOR=code 可自动定位行号）。`,
-              );
-            })}
+            onOpenSource={(sourcePath, line) => void openSourceSnippet(sourcePath, line)}
           />
         ) : (
           <section className="rounded-lg border border-dashed border-slate-300 p-4 text-sm text-slate-500">
@@ -516,6 +589,14 @@ export function App() {
         undoAvailable={undoAvailable}
         recoveryCount={recovery.length}
       />
+
+      {sourceSnippet && (
+        <SourceSnippetDrawer
+          state={sourceSnippet}
+          onClose={() => setSourceSnippet(null)}
+          onOpenExternal={openSourceExternally}
+        />
+      )}
     </main>
   );
 }

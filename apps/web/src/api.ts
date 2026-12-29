@@ -62,6 +62,21 @@ export interface ClaimView {
   status: 'candidate' | 'accepted' | 'rejected';
 }
 
+export interface SourceSnippetLineView {
+  number: number;
+  text: string;
+  current: boolean;
+}
+
+export interface SourceSnippetView {
+  path: string;
+  line: number;
+  startLine: number;
+  endLine: number;
+  totalLines: number;
+  lines: SourceSnippetLineView[];
+}
+
 export function createApi(options: ApiClientOptions) {
   const baseUrl = options.baseUrl ?? '';
   async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
@@ -101,6 +116,10 @@ export function createApi(options: ApiClientOptions) {
     recover: (runId: string) => request<Record<string, unknown>>(`/api/recovery/${encodeURIComponent(runId)}/recover`, { method: 'POST', body: JSON.stringify({}) }),
     open: (body: { target: 'wiki' | 'sources' | 'page' | 'source'; pageKey?: string; sourcePath?: string; line?: number }) =>
       request<{ ok: boolean; path: string; mode?: 'line' | 'file'; line?: number }>('/api/open', { method: 'POST', body: JSON.stringify(body) }),
+    getSourceSnippet: (sourcePath: string, line?: number) =>
+      request<SourceSnippetView>(
+        `/api/source-snippet?path=${encodeURIComponent(sourcePath)}${line !== undefined ? `&line=${line}` : ''}`,
+      ),
     batchAdjudicate: (issueIds: string[], decision: 'accept' | 'mute' | 'defer', note = '') =>
       request<{ ok: boolean; processed: number; skipped: number }>('/api/issues/batch', {
         method: 'POST',
@@ -121,6 +140,8 @@ export function createApi(options: ApiClientOptions) {
         edges: Array<{ from: string; to: string }>;
       }>('/api/graph'),
     scan: () => request<{ ok: boolean; scanned: number; added: number; modified: number; deleted: number }>('/api/scan', { method: 'POST' }),
+    sourceStatus: () =>
+      request<{ ok: boolean; scanned: number; added: number; modified: number; deleted: number; pending: number }>('/api/source-status'),
     loadSample: () => request<{ ok: boolean; created: string[]; skipped: string[] }>('/api/sample', { method: 'POST' }),
     importPdf: (files: Array<{ name: string; dataBase64: string }>, parser?: 'builtin' | 'mineru') =>
       request<{

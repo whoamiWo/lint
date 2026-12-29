@@ -154,13 +154,15 @@ describe('IssueList', () => {
     const html = render(<IssueList issues={[issue()]} onSelect={() => {}} />);
     expect(html).toContain('需处理 · 待检查项');
     expect(html).not.toContain('L0_ORPHAN_LINK');
-    expect(html).toContain('cache · entries:12');
+    expect(html).toContain('cache · 条目 第 12 行');
+    expect(html).toContain('title="cache · entries:12"');
+    expect(html).not.toContain('cache · entries:12</span>');
     expect(html).toContain('修正链接或创建目标页面');
   });
 
   it('没有区块时位置里不留多余的分隔符', () => {
     const html = render(<IssueList issues={[issue({ blockKey: null, line: 3 })]} onSelect={() => {}} />);
-    expect(html).toContain('cache:3');
+    expect(html).toContain('cache 第 3 行');
     expect(html).not.toContain('cache · :3');
   });
 });

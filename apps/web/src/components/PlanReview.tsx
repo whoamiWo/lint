@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { blockActionLabel, pageActionLabel, pageReasonLabel, skippedReasonLabel } from '../plan-view';
 import { blockChangeSummary, buildDiffPreview } from '../plan-diff';
+import { blockKeyLabel } from '../block-labels';
 
 export interface PlanBlockView {
   blockKey: string;
@@ -32,7 +33,7 @@ function DiffBody({ block }: { block: PlanBlockView }) {
     <div className="mt-2">
       <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-600">
         <span>
-          {block.blockKey} · {blockActionLabel(block.action)} · {blockChangeSummary(block.action, block.diff.added, block.diff.removed)}
+          <span title={block.blockKey}>{blockKeyLabel(block.blockKey)}区块</span> · {blockActionLabel(block.action)} · {blockChangeSummary(block.action, block.diff.added, block.diff.removed)}
         </span>
         {preview.hasMore && (
           <button

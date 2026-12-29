@@ -128,3 +128,58 @@ describe('POST /api/scan 与检查来源语义', () => {
     }
   });
 });
+
+describe('GET /api/source-status 自动发现来源变更', () => {
+  it('只读返回新增/修改/删除计数，不写 Wiki、不吞掉未编译修改', async () => {
+    const root = await makeRoot();
+    await writeFile(join(root, 'sources', 'a.md'), '# A\n\n- 第一版\n');
+    const server = await startServer({ port: 0, token: 'token', workspace: root });
+    try {
+      const initial = await request(server, '/api/source-status');
+      expect(initial.status).toBe(200);
+      expect(initial.body).toMatchObject({ ok: true, scanned: 1, added: 1, modified: 0, deleted: 0, pending: 1 });
+
+      const preview = await request(server, '/api/preview', 'POST', {});
+      await request(server, `/api/plans/${preview.body.planId}/apply`, 'POST', { confirm: true });
+
+      const clean = await request(server, '/api/source-status');
+      expect(clean.body).toMatchObject({ scanned: 1, added: 0, modified: 0, deleted: 0, pending: 0 });
+
+      await writeFile(join(root, 'sources', 'a.md'), '# A\n\n- 第二版修改\n');
+      await writeFile(join(root, 'sources', 'b.md'), '# B\n\n- 新增\n');
+      await rm(join(root, 'sources', 'a.md'));
+      await writeFile(join(root, 'sources', 'c.md'), '# C\n\n- 另一个新增\n');
+
+      const changed = await request(server, '/api/source-status');
+      expect(changed.status).toBe(200);
+      expect(changed.body).toMatchObject({ ok: true, scanned: 2, added: 2, modified: 0, deleted: 1, pending: 3 });
+
+      // 轮询接口绝不能写 Wiki，也不能更新 contentHash 让修改被吞掉
+      expect(await readdir(join(root, 'wiki'))).toEqual(['a.md']);
+      const after = await request(server, '/api/preview', 'POST', {});
+      const plan = after.body.plan as { changedSources: Array<{ path: string; kind: string }> };
+      expect(plan.changedSources).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ path: 'a.md', kind: 'deleted' }),
+          expect.objectContaining({ path: 'b.md', kind: 'added' }),
+          expect.objectContaining({ path: 'c.md', kind: 'added' }),
+        ]),
+      );
+    } finally {
+      await server.close();
+    }
+  });
+
+  it('未初始化工作区时与 scan 一样被门禁拒绝', async () => {
+    const root = await makeRoot();
+    await rm(join(root, '.lintwiki', 'config.json'));
+    const server = await startServer({ port: 0, token: 'token', workspace: root });
+    try {
+      const result = await request(server, '/api/source-status');
+      expect(result.status).toBe(400);
+      expect(result.body.code).toBe('CONFIG_INVALID');
+    } finally {
+      await server.close();
+    }
+  });
+});
