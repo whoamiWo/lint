@@ -29,5 +29,10 @@ export default defineConfig({
     include: ['packages/*/tests/**/*.test.ts', 'apps/*/tests/**/*.test.ts', 'apps/*/tests/**/*.test.tsx'],
     reporters: ['default'],
     passWithNoTests: false,
+    // JSONL 写入锁自身的超时预算是 10s，子进程冷启动测试也要真实拉起 CLI。
+    // Vitest 默认 5s 会在 Windows 全量并发高负载（杀毒扫描/本地模型占 CPU）时提前截断，
+    // 造成一批正确用例同时假超时；放宽到 20s，不影响 run-vitest 对任何非零退出的严格判失败。
+    testTimeout: 20_000,
+    hookTimeout: 20_000,
   },
 });

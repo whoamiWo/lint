@@ -58,3 +58,16 @@ describe('SourceSnippetDrawer', () => {
     expect(failed).toContain('用系统编辑器打开');
   });
 });
+
+describe('SourceSnippetDrawer 交互细节', () => {
+  it('关闭按钮带有 Esc 提示文案', () => {
+    const html = renderToStaticMarkup(
+      <SourceSnippetDrawer
+        state={{ sourcePath: 'notes/a.md', loading: false, snippet }}
+        onClose={() => {}}
+        onOpenExternal={() => {}}
+      />,
+    );
+    expect(html).toContain('关闭抽屉（Esc）');
+  });
+});

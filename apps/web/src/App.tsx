@@ -160,11 +160,15 @@ export function App() {
     setPlan({ id: result.planId, ...(result.plan as unknown as PlanView) });
   }
 
+  // 打开来源片段抽屉后按 Esc 也能关闭（由 SourceSnippetDrawer 自己监听 keydown），打开页面时顺手收起抽屉。
+  const closeSourceSnippet = useCallback(() => setSourceSnippet(null), []);
+
   /** 打开页面（搜索结果、问题列表）时清掉另一侧详情：两者共用右栏，残留会把新内容挡住。 */
   const [linkGraph, setLinkGraph] = useState<LinkGraphView | null>(null);
 
   async function openPage(pageKey: string) {
     setSelectedIssue(null);
+    setSourceSnippet(null);
     const [detail, graph] = await Promise.all([
       api.page(pageKey) as Promise<unknown>,
       api.graph().catch(() => null),
@@ -704,7 +708,7 @@ export function App() {
       {sourceSnippet && (
         <SourceSnippetDrawer
           state={sourceSnippet}
-          onClose={() => setSourceSnippet(null)}
+          onClose={closeSourceSnippet}
           onOpenExternal={openSourceExternally}
         />
       )}

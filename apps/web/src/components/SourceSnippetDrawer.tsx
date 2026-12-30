@@ -1,3 +1,4 @@
+import { useEffect } from 'react';
 import type { SourceSnippetView } from '../api';
 
 export interface SourceSnippetState {
@@ -23,6 +24,16 @@ export function SourceSnippetDrawer({
   onOpenExternal: () => void;
 }) {
   const label = state.line !== undefined ? `${state.sourcePath}:${state.line}` : state.sourcePath;
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [onClose]);
+
   return (
     <aside
       role="dialog"
@@ -48,6 +59,7 @@ export function SourceSnippetDrawer({
           <button
             type="button"
             className="rounded border border-slate-300 px-2 py-1 text-xs text-slate-700 hover:bg-slate-50"
+            title="关闭抽屉（Esc）"
             onClick={onClose}
           >
             关闭

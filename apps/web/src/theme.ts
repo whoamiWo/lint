@@ -4,7 +4,12 @@ export const THEME_STORAGE_KEY = 'lintwiki.theme';
 
 /** 纯本地偏好：优先用户上次选择，其次跟随系统 prefers-color-scheme；非法存储值一律回落 light。 */
 export function resolveInitialTheme(storage?: Pick<Storage, 'getItem'> | null, prefersDark = false): ThemeMode {
-  const saved = storage?.getItem(THEME_STORAGE_KEY);
+  let saved: string | null = null;
+  try {
+    saved = storage?.getItem(THEME_STORAGE_KEY) ?? null;
+  } catch {
+    saved = null;
+  }
   if (saved === 'dark' || saved === 'light') return saved;
   return prefersDark ? 'dark' : 'light';
 }
