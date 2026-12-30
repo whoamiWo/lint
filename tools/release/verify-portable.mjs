@@ -135,7 +135,29 @@ async function checkServedBundle(appDir, workspace) {
     const searchBody = await searchRes.json();
     assert(searchRes.status === 200 && Array.isArray(searchBody.hits), '打包产物 /api/search 响应格式异常');
 
-    return ['编码 .. 穿越被拒 + 新接口（示例/预览/应用/图谱/搜索）', '通过'];
+    // 顺带验证来源片段、静态导出与只读 Obsidian 导入在真实绿色包里走通（不引额外包依赖）。
+    const snippetRes = await fetch(`${base}/api/source-snippet?path=${encodeURIComponent('cache.md')}&line=4`, { headers });
+    const snippetBody = await snippetRes.json();
+    assert(
+      snippetRes.status === 200 && snippetBody.lines?.some((line) => line.current && line.text.includes('Redis')),
+      `来源片段接口异常：${snippetRes.status} ${JSON.stringify(snippetBody)}`,
+    );
+
+    const obsidian = await post('/api/import/obsidian', {
+      files: [{ relativePath: '子目录/obsidian验证.md', vaultName: 'MyVault', content: '---\ntags:\n  - 导入标签\n---\n\n# 验证标题\n\n来自 [[缓存]]\n' }],
+    });
+    assert(
+      obsidian.results?.[0]?.ok && obsidian.results[0].outputPath?.startsWith('imported/obsidian/'),
+      `Obsidian 导入接口异常：${JSON.stringify(obsidian)}`,
+    );
+    const importedRaw = await readFile(join(workspace, 'sources', ...obsidian.results[0].outputPath.split('/')), 'utf8');
+    assert(importedRaw.includes('#导入标签') && !importedRaw.includes('tags:'), 'Obsidian 导入未正确剥离 frontmatter / 转换标签');
+
+    const exported = await post('/api/export/static');
+    assert(exported.ok && exported.pageCount >= 1, `静态导出接口异常：${JSON.stringify(exported)}`);
+    assert(existsSync(join(workspace, 'export', 'index.html')), '静态导出后缺少 export/index.html');
+
+    return ['编码 .. 穿越被拒 + 新接口（示例/预览/应用/图谱/搜索/片段/Obsidian/导出）', '通过'];
   } finally {
     child.kill();
   }
