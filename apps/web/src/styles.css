@@ -62,3 +62,8 @@ html.dark pre,
 html.dark code { background-color: #0f172a; color: #e2e8f0; }
 html.dark mark,
 html.dark .bg-yellow-200 { background-color: #854d0e; color: #fef08a; }
+/* 半透明与 hover 变体：Tailwind 类名带转义斜杠，需单独匹配，避免浅色底配浅色字 */
+html.dark .bg-emerald-50\/60 { background-color: rgba(6, 78, 59, 0.35); }
+html.dark .bg-white\/60 { background-color: rgba(30, 41, 59, 0.65); }
+html.dark .hover\:bg-slate-100:hover { background-color: #334155; }
+html.dark .text-red-600 { color: #fca5a5; }

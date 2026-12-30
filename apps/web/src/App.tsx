@@ -253,13 +253,13 @@ export function App() {
     const allResults: Array<{ file: string; ok: boolean; outputPath?: string; reason?: string }> = [];
     for (let offset = 0; offset < markdownFiles.length; offset += 50) {
       const batch = markdownFiles.slice(offset, offset + 50);
-      const payload: Array<{ relativePath: string; content: string }> = [];
+      const payload: Array<{ relativePath: string; content: string; vaultName?: string }> = [];
       for (const file of batch) {
         const rel = (file as File & { webkitRelativePath?: string }).webkitRelativePath || file.name;
         // 去掉用户本地顶层文件夹名，保留 Vault 内的目录层级用于冲突判断与展示
         const parts = rel.split('/');
         const innerRel = parts.length > 1 ? parts.slice(1).join('/') : rel;
-        payload.push({ relativePath: innerRel, content: await file.text() });
+        payload.push({ relativePath: innerRel, content: await file.text(), ...(parts.length > 1 ? { vaultName: parts[0] } : {}) });
       }
       const result = await api.importObsidian(payload);
       allResults.push(...result.results);

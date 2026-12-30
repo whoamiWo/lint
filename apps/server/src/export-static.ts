@@ -1,4 +1,4 @@
-import { readdir, readFile } from 'node:fs/promises';
+import { lstat, readdir, readFile, unlink } from 'node:fs/promises';
 import { join, posix, relative } from 'node:path';
 import { isRealPathWithin } from '@lintwiki/core/fs/path-guard';
 import { writeFileWithinRoot } from '@lintwiki/core/fs/atomic-write';
@@ -41,6 +41,20 @@ export async function exportStaticSite(workspace: { root: string; wikiDir: strin
   const exportDir = join(workspace.root, 'export');
   for (const file of site.files as StaticSiteFile[]) {
     await writeFileWithinRoot(exportDir, join(exportDir, file.relativePath), file.content);
+  }
+
+  // 清理上次导出留下、但本次已删除/改名的旧 HTML；不动用户放进 export/ 的其他文件或目录。
+  const currentHtml = new Set(site.files.map((file) => file.relativePath.toLowerCase()));
+  const existing = await readdir(exportDir).catch(() => [] as string[]);
+  for (const name of existing) {
+    if (!name.toLowerCase().endsWith('.html') || currentHtml.has(name.toLowerCase())) continue;
+    const full = join(exportDir, name);
+    try {
+      const stat = await lstat(full);
+      if (stat.isFile()) await unlink(full);
+    } catch {
+      // 文件被外部阅读器占用或权限受限时不阻塞整次导出
+    }
   }
   return {
     dir: exportDir,

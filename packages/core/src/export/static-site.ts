@@ -62,19 +62,63 @@ function safeExternalUrl(raw: string): string | null {
   }
 }
 
-function resolveInternalHref(href: string, knownPageKeys: ReadonlyMap<string, string>): string | null {
+interface RenderContext {
+  /** pageKey → 已去重的 HTML 文件名 */
+  known: ReadonlyMap<string, string>;
+  fromPageKey: string;
+}
+
+function joinRelativePath(baseDir: string, rel: string): string {
+  const stack = baseDir ? baseDir.split('/') : [];
+  for (const part of rel.split('/')) {
+    if (!part || part === '.') continue;
+    if (part === '..') {
+      if (stack.length > 0 && stack[stack.length - 1] !== '..') stack.pop();
+      else stack.push('..');
+    } else stack.push(part);
+  }
+  return stack.join('/');
+}
+
+/**
+ * 与 Web 端 resolvePageLink 对齐的解析规则：
+ * wiki 链接支持精确命中、相对路径回退、以及无目录分隔符时按文件名匹配子目录页面；
+ * Markdown 相对链接按当前页面所在目录解析（支持 ./、../ 与直接写根相对路径）。
+ */
+function resolvePageKey(href: string, ctx: RenderContext, kind: 'wiki' | 'link'): string | null {
   const withoutHash = href.split('#')[0] ?? '';
-  const normalized = normalizeLinkTarget(withoutHash).replace(/\.md$/i, '');
-  const target = knownPageKeys.get(normalized);
-  return target ?? null;
+  const normalized = normalizeLinkTarget(withoutHash);
+  if (!normalized || normalized.startsWith('#')) return null;
+  const { known, fromPageKey } = ctx;
+  if (kind === 'wiki') {
+    if (known.has(normalized)) return normalized;
+    const slash = fromPageKey.lastIndexOf('/');
+    const baseDir = slash >= 0 ? fromPageKey.slice(0, slash) : '';
+    if (normalized.startsWith('..')) {
+      const joined = joinRelativePath(baseDir, normalized);
+      if (joined && known.has(joined)) return joined;
+    }
+    if (!normalized.includes('/')) {
+      for (const key of known.keys()) {
+        if (key.split('/').pop() === normalized) return key;
+      }
+    }
+    return null;
+  }
+  if (known.has(normalized)) return normalized;
+  const slash = fromPageKey.lastIndexOf('/');
+  const baseDir = slash >= 0 ? fromPageKey.slice(0, slash) : '';
+  const joined = joinRelativePath(baseDir, normalized);
+  return joined && known.has(joined) ? joined : null;
+}
+
+function resolveInternalHref(target: string, ctx: RenderContext, kind: 'wiki' | 'link'): string | null {
+  const key = resolvePageKey(target, ctx, kind);
+  return key ? (ctx.known.get(key) ?? null) : null;
 }
 
 /** 把含 [[...]] 的文本节点渲染成内部链接或纯文本。 */
-function renderTextWithWikilinks(
-  value: string,
-  knownPageKeys: ReadonlyMap<string, string>,
-  labels: ReadonlyMap<string, string>,
-): string {
+function renderTextWithWikilinks(value: string, ctx: RenderContext): string {
   const parts = value.split(/(\[\[[^\]]+\]\])/g);
   return parts.map((part) => {
     const match = /^\[\[([^\]]+)\]\]$/.exec(part);
@@ -83,44 +127,44 @@ function renderTextWithWikilinks(
     const [rawTarget, rawLabel] = inner.split('|');
     const target = (rawTarget ?? '').trim();
     const label = (rawLabel ?? target).trim();
-    const href = resolveInternalHref(target, knownPageKeys);
+    const href = resolveInternalHref(target, ctx, 'wiki');
     if (!href) return `<span class="missing" title="未导出该页面">${escapeHtml(label)}</span>`;
-    return `<a class="internal" href="${href}">${escapeHtml(label || labels.get(normalizeLinkTarget(target)) || label)}</a>`;
+    return `<a class="internal" href="${href}">${escapeHtml(label || target)}</a>`;
   }).join('');
 }
 
-function renderChildren(nodes: readonly MdNode[], known: ReadonlyMap<string, string>): string {
-  return nodes.map((node) => renderInline(node, known)).join('');
+function renderChildren(nodes: readonly MdNode[], ctx: RenderContext): string {
+  return nodes.map((node) => renderInline(node, ctx)).join('');
 }
 
-function renderInline(node: MdNode, known: ReadonlyMap<string, string>): string {
+function renderInline(node: MdNode, ctx: RenderContext): string {
   switch (node.type) {
     case 'text':
-      return renderTextWithWikilinks(node.value ?? '', known, new Map());
+      return renderTextWithWikilinks(node.value ?? '', ctx);
     case 'inlineCode':
       return `<code>${escapeHtml(node.value ?? '')}</code>`;
     case 'strong':
-      return `<strong>${renderChildren(node.children ?? [], known)}</strong>`;
+      return `<strong>${renderChildren(node.children ?? [], ctx)}</strong>`;
     case 'emphasis':
-      return `<em>${renderChildren(node.children ?? [], known)}</em>`;
+      return `<em>${renderChildren(node.children ?? [], ctx)}</em>`;
     case 'delete':
-      return `<del>${renderChildren(node.children ?? [], known)}</del>`;
+      return `<del>${renderChildren(node.children ?? [], ctx)}</del>`;
     case 'break':
       return '<br />';
     case 'link': {
-      const label = renderChildren(node.children ?? [], known);
+      const label = renderChildren(node.children ?? [], ctx);
       const raw = node.url ?? '';
       if (/^(https?:|mailto:)/i.test(raw)) {
         const url = safeExternalUrl(raw);
         return url ? `<a href="${escapeHtml(url)}" rel="noreferrer">${label}</a>` : label;
       }
-      const internal = resolveInternalHref(raw, known);
+      const internal = resolveInternalHref(raw, ctx, 'link');
       if (internal) return `<a class="internal" href="${internal}">${label}</a>`;
       // 外部其他协议（javascript: 等）一律降级为纯文本
       return label;
     }
     case 'linkReference':
-      return renderChildren(node.children ?? [], known);
+      return renderChildren(node.children ?? [], ctx);
     case 'image':
       // 静态离线包不加载外部图片；本地图片仅输出说明文字
       return `<span class="image-alt">[图片：${escapeHtml(node.value ?? '')}]</span>`;
@@ -128,44 +172,44 @@ function renderInline(node: MdNode, known: ReadonlyMap<string, string>): string 
       // 不渲染原始 HTML，注释标记自然消失，正文安全文本不受影响
       return '';
     default:
-      return node.value !== undefined ? escapeHtml(node.value) : renderChildren(node.children ?? [], known);
+      return node.value !== undefined ? escapeHtml(node.value) : renderChildren(node.children ?? [], ctx);
   }
 }
 
-function renderBlock(node: MdNode, known: ReadonlyMap<string, string>): string {
+function renderBlock(node: MdNode, ctx: RenderContext): string {
   switch (node.type) {
     case 'heading': {
       const level = Math.min(Math.max(node.depth ?? 2, 1), 6);
-      return `<h${level}>${renderChildren(node.children ?? [], known)}</h${level}>`;
+      return `<h${level}>${renderChildren(node.children ?? [], ctx)}</h${level}>`;
     }
     case 'paragraph':
-      return `<p>${renderChildren(node.children ?? [], known)}</p>`;
+      return `<p>${renderChildren(node.children ?? [], ctx)}</p>`;
     case 'code':
       return `<pre><code${node.lang ? ` data-lang="${escapeHtml(node.lang)}"` : ''}>${escapeHtml(node.value ?? '')}</code></pre>`;
     case 'blockquote':
-      return `<blockquote>${(node.children ?? []).map((child) => renderBlock(child, known)).join('\n')}</blockquote>`;
+      return `<blockquote>${(node.children ?? []).map((child) => renderBlock(child, ctx)).join('\n')}</blockquote>`;
     case 'list': {
       const tag = node.ordered ? 'ol' : 'ul';
       const items = (node.children ?? [])
-        .map((item) => `<li>${(item.children ?? []).map((child) => renderBlock(child, known)).join('')}</li>`)
+        .map((item) => `<li>${(item.children ?? []).map((child) => renderBlock(child, ctx)).join('')}</li>`)
         .join('');
       return `<${tag}>${items}</${tag}>`;
     }
     case 'listItem':
-      return `<li>${renderChildren(node.children ?? [], known)}</li>`;
+      return `<li>${renderChildren(node.children ?? [], ctx)}</li>`;
     case 'thematicBreak':
       return '<hr />';
     case 'table': {
       const rows = node.children ?? [];
-      const body = rows.slice(1).map((row) => `<tr>${(row.children ?? []).map((cell) => `<td>${renderInline(cell, known)}</td>`).join('')}</tr>`).join('');
-      const headCells = rows[0] ? (rows[0].children ?? []).map((cell) => `<th>${renderChildren(cell.children ?? [], known)}</th>`).join('') : '';
+      const body = rows.slice(1).map((row) => `<tr>${(row.children ?? []).map((cell) => `<td>${renderInline(cell, ctx)}</td>`).join('')}</tr>`).join('');
+      const headCells = rows[0] ? (rows[0].children ?? []).map((cell) => `<th>${renderChildren(cell.children ?? [], ctx)}</th>`).join('') : '';
       return `<table>${headCells ? `<thead><tr>${headCells}</tr></thead>` : ''}<tbody>${body}</tbody></table>`;
     }
     case 'html':
       // 跳过 wiki:auto 注释标记本身及其节点；auto 区块正文在 AST 中仍是独立节点
       return '';
     default:
-      return `<p>${renderChildren(node.children ?? [], known)}</p>`;
+      return `<p>${renderChildren(node.children ?? [], ctx)}</p>`;
   }
 }
 
@@ -186,27 +230,37 @@ export function renderStaticSite(
   options: { title?: string } = {},
 ): StaticSite {
   const siteTitle = options.title?.trim() || 'LintWiki 知识库';
-  const knownPageKeys = new Map<string, string>();
-  for (const page of pages) {
-    knownPageKeys.set(page.pageKey, pageHtmlFileName(page.pageKey));
-  }
-
   const parser = unified().use(remarkParse);
   const sorted = [...pages].sort((left, right) => left.pageKey.localeCompare(right.pageKey));
+
+  // 分配互不冲突的 HTML 文件名：Windows 文件系统大小写不敏感，且 index.html 专属于目录页。
+  const usedLower = new Set<string>(['index.html']);
+  const knownPageKeys = new Map<string, string>();
   const files: StaticSiteFile[] = [];
   const pageFileNames: Record<string, string> = {};
 
   for (const page of sorted) {
-    const fileName = pageHtmlFileName(page.pageKey);
+    const baseName = pageHtmlFileName(page.pageKey).replace(/\.html$/, '');
+    let candidate = `${baseName}.html`;
+    for (let seq = 2; usedLower.has(candidate.toLowerCase()); seq += 1) {
+      candidate = `${baseName}-${seq}.html`;
+    }
+    usedLower.add(candidate.toLowerCase());
+    knownPageKeys.set(page.pageKey, candidate);
+  }
+
+  for (const page of sorted) {
+    const fileName = knownPageKeys.get(page.pageKey)!;
     pageFileNames[page.pageKey] = fileName;
     const ast = parser.parse(page.markdown) as unknown as { children?: MdNode[] };
-    const children = (ast.children ?? []).map((child) => renderBlock(child, knownPageKeys)).filter(Boolean);
+    const ctx: RenderContext = { known: knownPageKeys, fromPageKey: page.pageKey };
+    const children = (ast.children ?? []).map((child) => renderBlock(child, ctx)).filter(Boolean);
     const body = `<nav><a class="back" href="index.html">← 返回目录：${escapeHtml(siteTitle)}</a></nav>\n<main>\n${children.join('\n')}\n</main>`;
     files.push({ relativePath: fileName, content: wrapHtml(page.pageKey, body) });
   }
 
   const indexItems = sorted
-    .map((page) => `<li><a class="internal" href="${pageHtmlFileName(page.pageKey)}">${escapeHtml(page.pageKey)}</a></li>`)
+    .map((page) => `<li><a class="internal" href="${knownPageKeys.get(page.pageKey)}">${escapeHtml(page.pageKey)}</a></li>`)
     .join('\n');
   files.unshift({
     relativePath: 'index.html',

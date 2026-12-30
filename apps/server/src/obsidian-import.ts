@@ -25,6 +25,38 @@ export interface ObsidianImportFileInput {
   /** 相对 Vault 的路径（用于去除 Vault 前缀，仅作记录）；只取文件主名落盘，避免深目录树污染 sources。 */
   relativePath: string;
   content: string;
+  /** 可选：Vault 顶层文件夹名。用于区分不同 Vault 里相同相对路径的笔记，避免互相覆盖副本。 */
+  vaultName?: string;
+}
+
+/**
+ * 专门补齐 Obsidian 常见的多行 YAML 块列表 tags（`tags:\n  - a\n  - "b,c"`）：
+ * parseFrontmatter 只读单行 `key: value`，块列表会拿到空字符串导致标签丢失。
+ */
+function extractObsidianTags(raw: string): string[] {
+  const text = raw.startsWith('\uFEFF') ? raw.slice(1) : raw;
+  const lines = text.replaceAll('\r\n', '\n').split('\n');
+  if (lines[0]?.trim() !== '---') return [];
+  const tags: string[] = [];
+  for (let i = 1; i < lines.length; i += 1) {
+    const line = lines[i] ?? '';
+    if (/^---\s*$/.test(line)) break;
+    const inlineMatch = /^tags\s*:\s*(.*)$/.exec(line);
+    if (inlineMatch) {
+      const value = (inlineMatch[1] ?? '').replace(/[#'"]/g, '').trim();
+      if (value) {
+        tags.push(...value.replace(/^\[|\]$/g, '').split(',').map((tag) => tag.trim().replace(/^#/, '')).filter(Boolean));
+      }
+      for (let j = i + 1; j < lines.length; j += 1) {
+        const item = /^\s+-\s+(.+)$/.exec(lines[j] ?? '');
+        if (!item) break;
+        const tag = (item[1] ?? '').trim().replace(/^['"]|['"]$/g, '').replace(/^#/, '');
+        if (tag) tags.push(tag);
+      }
+      break;
+    }
+  }
+  return [...new Set(tags)];
 }
 
 export interface ObsidianImportFileResult {
@@ -42,17 +74,8 @@ export interface ObsidianImportResult {
 }
 
 export function cleanObsidianMarkdown(markdown: string): string {
-  const fm = parseFrontmatter(markdown);
-  const { body, closed } = fm;
-  const tagsRaw = (fm.data.tags?.trim() ?? '').replace(/^\[|\]$/g, '');
-  const tagsLine = tagsRaw
-    ? tagsRaw
-        .split(',')
-        .map((tag) => tag.trim().replace(/^#/, ''))
-        .filter(Boolean)
-        .map((tag) => `#${tag}`)
-        .join(' ')
-    : '';
+  const { body, closed } = parseFrontmatter(markdown);
+  const tagsLine = extractObsidianTags(markdown).map((tag) => `#${tag}`).join(' ');
 
   let text = closed ? body : markdown;
   text = text
@@ -108,15 +131,19 @@ export async function importObsidianMarkdownFiles(
       // Vault 内文件统一放到 imported/obsidian/ 下；同名冲突若非本功能导入则加序号
       const firstName = `${base}.md`;
       let candidate = firstName;
-      const header = `${OBSIDIAN_IMPORT_MARKER}：${label}。原 Vault 未做任何修改；更新请重新导入。 -->`;
+      const vaultPrefix = typeof input.vaultName === 'string' && input.vaultName.trim()
+        ? `${input.vaultName.trim().replace(/[\\/]/g, '_')}::`
+        : '';
+      const identity = `${vaultPrefix}${label}`;
+      const header = `${OBSIDIAN_IMPORT_MARKER}：${identity}。原 Vault 未做任何修改；更新请重新导入。 -->`;
       const body = `${header}\n\n${cleanObsidianMarkdown(content)}`;
 
       let target = join(importDir, candidate);
-      // 同名文件：只有带「同一个原始来源」标记才覆盖更新，否则追加序号，绝不覆盖用户手写笔记。
+      // 同名文件：只有带「同一个原始来源（含 Vault 名）」标记才覆盖更新，否则追加序号，绝不覆盖其他笔记。
       const canReuseExisting = async (filePath: string): Promise<boolean> => {
         if (!existsSync(filePath)) return true;
         const existing = await readFile(filePath, 'utf8').catch(() => '');
-        return existing.startsWith(`${OBSIDIAN_IMPORT_MARKER}：${label}。`);
+        return existing.startsWith(`${OBSIDIAN_IMPORT_MARKER}：${identity}。`);
       };
 
       if (!(await canReuseExisting(target))) {

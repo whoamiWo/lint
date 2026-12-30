@@ -45,6 +45,19 @@ describe('Obsidian Vault 目录导入', () => {
     expect(cleaned).not.toContain('secret');
   });
 
+  it('支持多行 YAML 块列表 tags，并按 Vault 名区分不同库中相同相对路径的笔记', async () => {
+    const raw = '---\ntags:\n  - project\n  - "知识库"\n---\n\n正文\n';
+    expect(cleanObsidianMarkdown(raw)).toContain('#project #知识库');
+
+    const root = await makeWorkspace();
+    const ws = { root, sourcesDir: join(root, 'sources'), wikiDir: join(root, 'wiki') } as Workspace;
+    const v1 = await importObsidianMarkdownFiles(ws, [{ relativePath: 'sub/note.md', vaultName: 'Vault1', content: '库一版本' }]);
+    const v2 = await importObsidianMarkdownFiles(ws, [{ relativePath: 'sub/note.md', vaultName: 'Vault2', content: '库二版本' }]);
+    expect(v1.results[0]?.outputPath).toBe('imported/obsidian/note.md');
+    expect(v2.results[0]?.outputPath).toBe('imported/obsidian/note-2.md');
+    expect(await readFile(join(root, 'sources', 'imported', 'obsidian', 'note.md'), 'utf8')).toContain('库一版本');
+  });
+
   it('只写入 sources/imported/obsidian/：同名非本功能文件加序号不覆盖，同来源重新导入可更新', async () => {
     const root = await makeWorkspace();
     const ws = { root, sourcesDir: join(root, 'sources'), wikiDir: join(root, 'wiki') } as Workspace;

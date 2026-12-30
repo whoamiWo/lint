@@ -60,3 +60,35 @@ describe('静态站点导出渲染', () => {
     expect(site.files.find((file) => file.relativePath === 'C.html')!.content).toContain('href="A-B.html"');
   });
 });
+
+describe('静态站点导出边界：文件名冲突与链接解析', () => {
+  it('index 页面不覆盖目录页 index.html，a/b 与 a-b 碰撞时自动加序号且链接各自指向正确页面', () => {
+    const site = renderStaticSite([
+      { pageKey: 'index', markdown: '# 我是 index 页面\n' },
+      { pageKey: 'a/b', markdown: '# 子目录 b\n' },
+      { pageKey: 'a-b', markdown: '# 连字符 ab\n' },
+      { pageKey: '导航', markdown: '[[a/b]] 与 [[a-b]] 与 [[index]]\n' },
+    ]);
+    const names = site.files.map((file) => file.relativePath);
+    expect(new Set(names).size).toBe(names.length);
+    const indexHtml = site.files.find((file) => file.relativePath === 'index.html')!.content;
+    expect(indexHtml).toContain('共 4 个页面');
+    expect(site.pageFileNames['index']).not.toBe('index.html');
+    expect(site.pageFileNames['a/b']).not.toBe(site.pageFileNames['a-b']);
+    const nav = site.files.find((file) => file.relativePath === site.pageFileNames['导航'])!.content;
+    expect(nav).toContain(`href="${site.pageFileNames['a/b']}">a/b</a>`);
+    expect(nav).toContain(`href="${site.pageFileNames['a-b']}">a-b</a>`);
+  });
+
+  it('支持 [[短名]] 匹配子目录页面，以及按当前页所在目录解析 ./ 和 ../ 相对 .md 链接', () => {
+    const site = renderStaticSite([
+      { pageKey: 'dir/目标页', markdown: '# 目标\n' },
+      { pageKey: 'dir/来源', markdown: '短链 [[目标页]]，相对 [邻页](./目标页.md)，上级 [首页](../首页.md)\n' },
+      { pageKey: '首页', markdown: '# 首页\n' },
+    ]);
+    const html = site.files.find((file) => file.relativePath === site.pageFileNames['dir/来源'])!.content;
+    expect(html).toContain(`href="${site.pageFileNames['dir/目标页']}">目标页</a>`);
+    expect(html).toContain(`href="${site.pageFileNames['dir/目标页']}">邻页</a>`);
+    expect(html).toContain(`href="${site.pageFileNames['首页']}">首页</a>`);
+  });
+});

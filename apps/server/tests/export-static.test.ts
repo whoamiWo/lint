@@ -3,6 +3,7 @@ import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promis
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { startServer } from '../src/index';
+import { exportStaticSite } from '../src/export-static';
 import { resolveOpenTarget } from '../src/open';
 
 const dirs: string[] = [];
@@ -51,6 +52,19 @@ describe('POST /api/export/static 导出静态站点', () => {
     } finally {
       await server.close();
     }
+  });
+
+  it('再次导出时清理已删除页面对应的旧 HTML，但保留用户放进 export 的其他文件', async () => {
+    const root = await makeWorkspace();
+    const workspace = { root, wikiDir: join(root, 'wiki') };
+    await exportStaticSite(workspace);
+    await writeFile(join(root, 'export', '我的笔记.txt'), '用户文件');
+    await rm(join(root, 'wiki', 'topic', '子页.md'));
+    const second = await exportStaticSite(workspace);
+    expect(second.files).not.toContain('topic-子页.html');
+    const names = await import('node:fs/promises').then((fs) => fs.readdir(join(root, 'export')));
+    expect(names).not.toContain('topic-子页.html');
+    expect(names).toContain('我的笔记.txt');
   });
 
   it('wiki 目录外符号链接不被读取进导出；未初始化工作区拒绝导出', async () => {

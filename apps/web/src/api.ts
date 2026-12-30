@@ -148,7 +148,7 @@ export function createApi(options: ApiClientOptions) {
     sourceStatus: () =>
       request<{ ok: boolean; scanned: number; added: number; modified: number; deleted: number; pending: number }>('/api/source-status'),
     loadSample: () => request<{ ok: boolean; created: string[]; skipped: string[] }>('/api/sample', { method: 'POST' }),
-    importObsidian: (files: Array<{ relativePath: string; content: string }>) =>
+    importObsidian: (files: Array<{ relativePath: string; content: string; vaultName?: string }>) =>
       request<{
         ok: boolean;
         imported: number;
