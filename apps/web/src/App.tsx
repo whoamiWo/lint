@@ -558,6 +558,7 @@ export function App() {
           type="button"
           className="rounded border border-slate-300 px-3 py-1.5"
           disabled={phase.kind === 'busy' || !plan}
+          title="直接应用当前预览中的全部变更；如需逐页挑选，请用下方「将要做出的变更」列表里的勾选框与按钮"
           onClick={() => plan && void guard('应用变更', () => applyPlan(plan.id))}
         >
           应用变更
