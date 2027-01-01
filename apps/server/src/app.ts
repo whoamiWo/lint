@@ -53,12 +53,13 @@ function isLocalHostHeader(host: string | undefined): boolean {
   return name === '127.0.0.1' || name === 'localhost' || name === '::1';
 }
 
-function json(response: import('node:http').ServerResponse, status: number, body: unknown): void {
+function json(response: import('node:http').ServerResponse, status: number, body: unknown, extraHeaders?: Record<string, string>): void {
   if (response.headersSent || response.destroyed) return;
   response.writeHead(status, {
     ...SECURITY_HEADERS,
     'content-type': 'application/json; charset=utf-8',
     'cache-control': 'no-store',
+    ...extraHeaders,
   });
   response.end(JSON.stringify(body));
 }
@@ -67,6 +68,8 @@ function json(response: import('node:http').ServerResponse, status: number, body
 const MAX_BODY_BYTES = 1024 * 1024;
 // PDF 导入接口（base64 编码约放大 4/3）单独放宽到 24 MiB，其余接口仍保持 1 MiB。
 const MAX_PDF_IMPORT_BODY_BYTES = 24 * 1024 * 1024;
+// Obsidian 单文件上限 2MiB、前端每批 50 文件打包发送，HTTP 上限需容纳整批。
+const MAX_OBSIDIAN_IMPORT_BODY_BYTES = 32 * 1024 * 1024;
 
 type BodyResult =
   | { ok: true; value: unknown }
@@ -190,15 +193,18 @@ export function createRequestHandler(options: RequestHandlerOptions) {
 
     try {
       const declaredLength = Number(request.headers['content-length']);
-      const bodyLimit = url.pathname === '/api/import/pdf' ? MAX_PDF_IMPORT_BODY_BYTES : MAX_BODY_BYTES;
+      const bodyLimit = url.pathname === '/api/import/pdf'
+        ? MAX_PDF_IMPORT_BODY_BYTES
+        : url.pathname === '/api/import/obsidian'
+          ? MAX_OBSIDIAN_IMPORT_BODY_BYTES
+          : MAX_BODY_BYTES;
       if (Number.isFinite(declaredLength) && declaredLength > bodyLimit) {
         json(response, ERROR_HTTP_STATUS.PAYLOAD_TOO_LARGE, {
           code: 'PAYLOAD_TOO_LARGE',
           message: '这次请求的内容太大，已停止处理。',
           hint: '请减少请求内容后重试。',
-        });
-        // 预声明超限仍有可发送的 413；流式读取超限走下方立即断连分支。
-        response.setHeader('connection', 'close');
+        }, { connection: 'close' });
+        // 预声明超限仍有可发送的 413；connection: close 随 writeHead 一起下发，避免 writeHead 后 setHeader 抛错跳过断连兜底。
         if (request.complete === true) request.resume();
         else {
           const timer = setTimeout(() => request.destroy(), 50);

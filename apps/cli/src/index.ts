@@ -49,6 +49,25 @@ const HELP = `LintWiki - 本地优先的 Markdown Wiki 编译器
 --root 缺省为当前目录；该目录应包含 .lintwiki/config.json。
 `;
 
+const COMMAND_USAGE: Record<string, string> = {
+  scan: 'lintwiki scan [--root <工作区>]\n\n扫描 Markdown 来源并更新索引（只读，不写 Wiki）。',
+  preview: 'lintwiki preview [--root <工作区>] [--json]\n\n预览本次将变更的页面、区块与成本（只读，不写 Wiki）。',
+  apply: 'lintwiki apply [--root <工作区>] [--plan <id>] [--json]\n\n应用已确认的预览；不带 --plan 时使用最近一次预览。',
+  issues: 'lintwiki issues [--root <工作区>] [--json]\n\n查看当前 Lint 问题。',
+  extract: 'lintwiki extract --source <路径> [--root <工作区>] [--json] [--allow-remote] [--persist]\n\n抽取候选结论；--persist 写入候选索引（不写 Wiki）；--allow-remote 显式允许远端模型。',
+  serve: 'lintwiki serve [--root <工作区>] [--port <端口>] [--web-root <目录>] [--no-open] [--self-check]\n\n启动本地界面与服务，或执行自检。',
+  doctor: 'lintwiki doctor [--root <工作区>] [--run <id>] [--recover|--mark-completed] [--json]\n\n检查或安全收口 recovery journal。',
+  claims: 'lintwiki claims list [--json]\nlintwiki claims accept|reject --key <claimKey> [--note <备注>]\n\n查看或管理候选结论裁决。',
+  conflicts: 'lintwiki conflicts list\nlintwiki conflicts resolve --conflict <key> --winner <claimKey> [--note <备注>]\n\n查看或裁决互相矛盾的候选结论。',
+  search: 'lintwiki search <query> [--root <工作区>] [--json]\n\n搜索已编译的 Wiki 页面。',
+};
+
+export function commandHelp(command: string): string {
+  const usage = COMMAND_USAGE[command];
+  if (usage === undefined) return HELP;
+  return `LintWiki - ${command} 帮助\n\n用法：${usage}\n\n通用选项：--help / -h 显示帮助，--version 显示版本。\n`;
+}
+
 /**
  * 把错误渲染成面向用户的文字。
  *
@@ -89,6 +108,10 @@ export async function runAsync(argv: readonly string[], io: CliIO, cwd = process
   if (command === undefined) return run(argv, io);
   const spec = COMMAND_SPECS[command];
   if (spec === undefined) return run(argv, io);
+  if (rest.includes('--help') || rest.includes('-h')) {
+    io.out(commandHelp(command));
+    return 0;
+  }
 
   const parsed = parseArgs(rest, spec);
   if (!parsed.ok) {

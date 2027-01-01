@@ -70,8 +70,10 @@ describe('workspace 初始化 API', () => {
       socket.write(`POST /api/preview HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer token\r\nContent-Length: ${1024 * 1024 + 1}\r\n\r\n{`);
       socket.on('data', () => undefined);
       await delay(100);
+      const ended = socket.destroyed || socket.closed
+        ? Promise.resolve()
+        : new Promise<void>((resolve) => socket.once('close', resolve));
       await server.close();
-      const ended = new Promise<void>((resolve) => socket.once('close', resolve));
       await Promise.race([
         ended,
         delay(1000).then(() => { throw new Error('关闭服务后客户端连接仍未结束'); }),

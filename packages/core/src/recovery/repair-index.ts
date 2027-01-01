@@ -50,7 +50,8 @@ async function repairIndexWithinTransaction(options: {
   const decisionsBySource = new Map<string, ReturnType<typeof readClaimDecisions>['accepted']>();
   for (const claim of readClaimDecisions(adjudicationText).accepted) {
     const identity = `${claim.sourcePath}\0${claim.startLine}\0${claim.text.replace(/\s*\r?\n\s*/g, ' ')}`;
-    acceptedClaimsByKey.set(`${claim.claimKey.split(':')[0]}\0${identity}`, claim);
+    // 与下方查询键保持一致：identity 即 sourcePath\0startLine\0折叠文本（此前误用 claimKey 前缀导致永不命中）。
+    acceptedClaimsByKey.set(identity, claim);
     const candidates = decisionsBySource.get(identity) ?? [];
     candidates.push(claim);
     decisionsBySource.set(identity, candidates);
@@ -156,7 +157,7 @@ async function repairIndexWithinTransaction(options: {
           if (!parsed) continue;
           const { text, sourcePath, line } = parsed;
           const foldedText = text.replace(/\s*\r?\n\s*/g, ' ');
-          const accepted = acceptedClaimsByKey.get(`${pageKey}\0${sourcePath}\0${line}\0${foldedText}`);
+          const accepted = acceptedClaimsByKey.get(`${sourcePath}\0${line}\0${foldedText}`);
           const candidates = decisionsBySource.get(`${sourcePath}\0${line}\0${foldedText}`) ?? [];
           const legacy = !accepted && candidates.length === 1 ? candidates[0] : undefined;
           // 多行来源在页面中折叠为一行；裁决载荷保存原文与原始键，必须优先用它恢复。
