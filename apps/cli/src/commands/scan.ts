@@ -1,6 +1,6 @@
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { parseConfigText, type LintWikiConfig } from '@lintwiki/core';
+import { LintWikiError, parseConfigText, type LintWikiConfig } from '@lintwiki/core';
 import type { StorePort } from '@lintwiki/core/ports/store';
 
 export interface ScanCommandOptions {
@@ -17,7 +17,7 @@ export async function loadConfigFromWorkspace(cwd: string): Promise<LintWikiConf
     raw = await readFile(path, 'utf8');
   } catch (error) {
     if (typeof error === 'object' && error !== null && 'code' in error && error.code === 'ENOENT') {
-      throw new Error(`未找到配置文件：${path}。请先创建 .lintwiki/config.json。`);
+      throw new LintWikiError('CONFIG_INVALID', { detailMessage: '未找到配置文件，请先创建 .lintwiki/config.json。', details: { configPath: path } });
     }
     throw error;
   }

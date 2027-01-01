@@ -1,7 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { buildPlan, type CompilePlan } from '@lintwiki/core/plan';
-import { parseConfigText, type LintWikiConfig } from '@lintwiki/core';
+import { LintWikiError, parseConfigText, type LintWikiConfig } from '@lintwiki/core';
 import type { StorePort } from '@lintwiki/core/ports/store';
 
 export async function loadConfigFromWorkspace(cwd: string): Promise<LintWikiConfig> {
@@ -12,10 +12,7 @@ export async function loadConfigFromWorkspace(cwd: string): Promise<LintWikiConf
   } catch (error) {
     if (typeof error === 'object' && error !== null && 'code' in error && error.code === 'ENOENT') {
       // 只说「请先创建」等于把用户推回文档；最小可用内容直接给出来。
-      throw new Error(
-        `未找到配置文件：${path}。请先创建 .lintwiki/config.json，内容至少需要：\n` +
-          `{"sources": "sources", "wiki": "wiki"}`,
-      );
+      throw new LintWikiError('CONFIG_INVALID', { detailMessage: '未找到配置文件，请先创建 .lintwiki/config.json（内容如 {"sources": "sources", "wiki": "wiki"}）。', details: { configPath: path } });
     }
     throw error;
   }

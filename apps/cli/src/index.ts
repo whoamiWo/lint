@@ -79,6 +79,7 @@ export function formatError(error: unknown): string {
   if (!(error instanceof LintWikiError)) {
     return `${error instanceof Error ? error.message : '未知错误'}\n`;
   }
+  // error.message 已由构造器附带 detailMessage，无需重复拼接。
   const lines = [error.message, `提示：${ERROR_HINTS[error.code]}`];
   const configPath = error.details?.['configPath'];
   if (typeof configPath === 'string' && configPath.length > 0) {
