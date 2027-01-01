@@ -165,16 +165,22 @@ export function App() {
 
   /** 打开页面（搜索结果、问题列表）时清掉另一侧详情：两者共用右栏，残留会把新内容挡住。 */
   const [linkGraph, setLinkGraph] = useState<LinkGraphView | null>(null);
+  const pageRequest = useRef(0);
 
   async function openPage(pageKey: string) {
+    const requestId = pageRequest.current + 1;
+    pageRequest.current = requestId;
     setSelectedIssue(null);
     setSourceSnippet(null);
-    const [detail, graph] = await Promise.all([
-      api.page(pageKey) as Promise<unknown>,
-      api.graph().catch(() => null),
-    ]);
+    const detail = await api.page(pageKey) as unknown;
+    if (pageRequest.current !== requestId) return;
     setPage(detail as PageView);
-    setLinkGraph(graph);
+    // 图谱只在缺失时拉取；快速连续切换页面时只采用最后一次请求的页面，不覆盖新选择。
+    if (linkGraph === null) {
+      const graph = await api.graph().catch(() => null);
+      if (pageRequest.current !== requestId) return;
+      if (graph) setLinkGraph(graph);
+    }
   }
 
   /** 界面内查看来源片段；连续点击时只采用最后一次请求的结果。 */
@@ -301,6 +307,8 @@ export function App() {
   async function applyPlan(planId: string, pageKeys?: string[]) {
     const result = (await api.apply(planId, pageKeys)) as Parameters<typeof applyOutcomeNotice>[0];
     setPlan(null);
+    // 写入后链接关系可能已变化，下次打开页面时重新拉取图谱。
+    setLinkGraph(null);
     const partialNote = applyOutcomeNotice(result);
     const defaultNote = pageKeys && pageKeys.length > 0
       ? `已应用勾选的 ${pageKeys.length} 个页面，其余页面留待下次预览。若误改，可点上方「撤销上次应用」回退本次写入。`
@@ -320,6 +328,7 @@ export function App() {
   async function undoLast() {
     const result = await api.undo();
     setPlan(null);
+    setLinkGraph(null);
     await refresh(`已撤销上一次应用，回退了 ${result.undoneFiles.length} 个页面。`);
   }
 
