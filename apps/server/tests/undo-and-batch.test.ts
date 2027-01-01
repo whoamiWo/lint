@@ -194,3 +194,35 @@ describe('打开来源文件与按行定位', () => {
     }
   });
 });
+
+describe('撤销快照在 apply 失败时保留（S7.187）', () => {
+  it('预建快照被丢弃后，上一次成功应用的快照仍然可撤销', async () => {
+    const root = await makeRoot();
+    const server = await startServer({ port: 0, token: 'token', workspace: root });
+    try {
+      const files = await sampleAndApply(root, server);
+      const before = await request(server, '/api/undo');
+      expect(before.body.available).toBe(true);
+      const oldSnapshotId = before.body.snapshotId;
+
+      // 直接走 capture + discard（等价于 applyPlan 抛错/零写入时服务端丢弃新快照的路径）
+      const { captureUndoSnapshot, discardUndoSnapshot } = await import('../src/undo.js');
+      const ws = await openWorkspace(root);
+      try {
+        const newId = await captureUndoSnapshot(ws, [{ path: files[0] ?? 'x.md', afterText: 'changed' }]);
+        expect(newId).not.toBeNull();
+        await discardUndoSnapshot(ws, newId);
+      } finally {
+        await ws.store.close();
+      }
+
+      const after = await request(server, '/api/undo');
+      expect(after.body.available).toBe(true);
+      expect(after.body.snapshotId).toBe(oldSnapshotId);
+      const undone = await request(server, '/api/undo', 'POST', {});
+      expect(undone.status).toBe(200);
+    } finally {
+      await server.close();
+    }
+  });
+});

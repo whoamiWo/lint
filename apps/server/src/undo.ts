@@ -92,8 +92,22 @@ export async function captureUndoSnapshot(
   const meta: UndoSnapshotMeta = { id, createdAt: new Date().toISOString(), files };
   await mkdir(dir, { recursive: true });
   await writeFileWithinRoot(base, join(dir, 'meta.json'), JSON.stringify(meta, null, 2));
-  await pruneOtherSnapshots(workspace, id);
+  // 不在此处清理旧快照：若 apply 随后失败，旧的可撤销点必须仍然可用。
   return id;
+}
+
+/** apply 确认写入完成后调用：清理其他旧快照并刷新快照时间。 */
+export async function finalizeUndoSnapshot(workspace: Workspace, id: string | null): Promise<void> {
+  if (id === null) return;
+  assertSnapshotId(id);
+  const base = undoRoot(workspace);
+  const metaPath = join(base, id, 'meta.json');
+  const raw = await readOrNull(metaPath);
+  if (raw === null) return;
+  await pruneOtherSnapshots(workspace, id);
+  const meta = JSON.parse(raw) as UndoSnapshotMeta;
+  meta.createdAt = new Date().toISOString();
+  await writeFileWithinRoot(base, metaPath, JSON.stringify(meta, null, 2));
 }
 
 /** apply 失败或未实际写文件时清掉预建快照，避免留下一个会把未应用内容当基准的「假撤销」。 */

@@ -33,7 +33,7 @@ import { toHits } from '@lintwiki/core/search/search';
 import type { AdjudicationDecision, AdjudicationRequest } from '@lintwiki/core/adjudication/types';
 import type { BlockProvenanceRecord, LintIssueStatus } from '@lintwiki/core/ports/store';
 import { openFailed, readSourceSnippet, resolveOpenTarget, openAtLine, type OpenTarget } from './open.js';
-import { captureUndoSnapshot, discardUndoSnapshot, getUndoStatus, undoLastApply } from './undo.js';
+import { captureUndoSnapshot, discardUndoSnapshot, finalizeUndoSnapshot, getUndoStatus, undoLastApply } from './undo.js';
 import type { Workspace } from './workspace.js';
 import { initializeWorkspace, refreshWorkspaceState } from './workspace.js';
 import { installSampleSources } from './sample.js';
@@ -566,6 +566,8 @@ async function apply(workspace: Workspace, planId: string, body: unknown): Promi
     });
     if (result.writtenFiles.length === 0 || result.recoveryStatus !== 'completed') {
       await discardUndoSnapshot(workspace, snapshotId);
+    } else if (snapshotId !== null) {
+      await finalizeUndoSnapshot(workspace, snapshotId);
     }
     return ok(result);
   } catch (error) {
