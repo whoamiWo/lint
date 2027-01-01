@@ -49,8 +49,22 @@ export function makeIssue(
   };
 }
 
-function lineAtOffset(text: string, offset: number): number {
-  return 1 + (text.slice(0, offset).match(/\n/g)?.length ?? 0);
+/** 预建换行偏移表并二分查找，避免 entries 逐行 slice+正则导致 O(L^2)。 */
+function makeLineLocator(text: string): (offset: number) => number {
+  const breaks: number[] = [];
+  for (let i = 0; i < text.length; i += 1) {
+    if (text.charCodeAt(i) === 10) breaks.push(i);
+  }
+  return (offset: number) => {
+    let low = 0;
+    let high = breaks.length;
+    while (low < high) {
+      const mid = (low + high) >>> 1;
+      if ((breaks[mid] as number) < offset) low = mid + 1;
+      else high = mid;
+    }
+    return low + 1;
+  };
 }
 
 function isEmptyOutsideGeneratedBlocks(pageText: string, spans: ReturnType<typeof parseBlocks>['blocks']): boolean {
@@ -154,6 +168,7 @@ export function runLintOnPage(input: LintPageInput): LintIssueDraft[] {
     if (block.key !== 'entries') continue;
 
     const rows = splitLines(content);
+    const locateLine = makeLineLocator(input.pageText);
     let offset = block.contentStart;
     for (const row of rows) {
       if (/^\s*[-*+]\s+/.test(row) && !parseSourceAnnotation(row)) {
@@ -161,7 +176,7 @@ export function runLintOnPage(input: LintPageInput): LintIssueDraft[] {
           pageKey: input.pageKey,
           blockKey: block.key,
           sourcePath: input.sourcePath,
-          line: lineAtOffset(input.pageText, offset),
+          line: locateLine(offset),
           evidence: row.trim(),
         }));
       }

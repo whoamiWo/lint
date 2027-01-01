@@ -103,3 +103,16 @@ describe('POST /api/export/static 导出静态站点', () => {
     }
   });
 });
+
+describe('导出静态站点的目录清理（S7.190）', () => {
+  it('不删除 export/ 下符号链接或目录形式的 .html 条目', async () => {
+    const root = await makeWorkspace();
+    const { exportStaticSite: runExport } = await import('../src/export-static');
+    await runExport({ root, wikiDir: join(root, 'wiki') });
+    const dirEntry = join(root, 'export', 'keep.html');
+    await mkdir(dirEntry, { recursive: true });
+    await writeFile(join(dirEntry, 'inner.txt'), 'keep');
+    await runExport({ root, wikiDir: join(root, 'wiki') });
+    expect(await readFile(join(dirEntry, 'inner.txt'), 'utf8')).toBe('keep');
+  });
+});
