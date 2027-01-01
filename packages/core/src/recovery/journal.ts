@@ -174,6 +174,20 @@ export async function markFileWritten(
   }));
 }
 
+export async function markFilesWritten(
+  root: string,
+  runId: string,
+  paths: readonly string[],
+): Promise<RecoveryJournal> {
+  const written = new Set(paths);
+  return updateJournal(root, runId, (journal) => ({
+    ...journal,
+    files: journal.files.map((file) =>
+      written.has(file.path) ? { ...file, writeStatus: 'written' } : file,
+    ),
+  }));
+}
+
 export async function markIndexed(root: string, runId: string): Promise<RecoveryJournal> {
   return updateJournal(root, runId, (journal) => ({ ...journal, status: 'indexed' }));
 }

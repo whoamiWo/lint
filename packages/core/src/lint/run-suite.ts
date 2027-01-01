@@ -1,7 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import type { LintWikiConfig } from '../config/schema.js';
-import { isIssueSuppressed, parseAdjudicationsStrict } from '../adjudication/jsonl.js';
+import { foldAdjudications, isIssueSuppressedByFold, parseAdjudicationsStrict } from '../adjudication/jsonl.js';
 import { makeIssue, runLintOnPage, type LintIssueDraft } from './engine.js';
 import { parseBlocks } from '../markdown/block.js';
 import { scanMarkdown } from '../markdown/scan.js';
@@ -30,22 +30,18 @@ export interface LintSuiteResult {
 
 function planConflictDrafts(page: PlanPage | undefined, pageText: string): LintIssueDraft[] {
   if (!page) return [];
-  const spans = parseBlocks(pageText).blocks;
-  const drafts: LintIssueDraft[] = [];
-  for (const block of page.blocks) {
-    if (block.action !== 'conflict' && block.action !== 'unknown_baseline') continue;
-    const span = spans.find((item) => item.key === block.blockKey);
+  const targets = page.blocks.filter((block) => block.action === 'conflict' || block.action === 'unknown_baseline');
+  if (targets.length === 0) return [];
+  const spanByKey = new Map(parseBlocks(pageText).blocks.map((span) => [span.key, span]));
+  return targets.map((block) => {
     const ruleId = block.action === 'conflict' ? 'AUTO_BLOCK_CONFLICT' : 'BLOCK_BASELINE_MISSING';
-    drafts.push(
-      makeIssue(ruleId, {
-        pageKey: page.pageKey,
-        blockKey: block.blockKey,
-        line: span?.startLine ?? 1,
-        evidence: `${block.action}:${block.blockKey}:${block.baselineHash ?? 'none'}`,
-      }),
-    );
-  }
-  return drafts;
+    return makeIssue(ruleId, {
+      pageKey: page.pageKey,
+      blockKey: block.blockKey,
+      line: spanByKey.get(block.blockKey)?.startLine ?? 1,
+      evidence: `${block.action}:${block.blockKey}:${block.baselineHash ?? 'none'}`,
+    });
+  });
 }
 
 async function readAdjudications(baseDir: string) {
@@ -70,11 +66,13 @@ export async function runLintSuite(options: RunLintSuiteOptions): Promise<LintSu
   // 自行回拼 `${pageKey}.md` 在大小写敏感的文件系统上会读不到文件。
   const pathByPageKey = new Map<string, string>(wikiFiles.map((file) => [pageKeyFromMarkdownPath(file.path), file.path]));
   const scopeKeys = [...knownPageKeys].sort();
-  const pendingPages = new Map((await options.store.listIssues({ status: 'open' }))
+  const openIssuesBefore = await options.store.listIssues({ status: 'open' });
+  const pendingPages = new Map(openIssuesBefore
     .filter((issue) => issue.ruleId === 'PAGE_NOT_COMPILED' || issue.ruleId === 'AUTO_BLOCK_CONFLICT')
     .map((issue) => [issue.pageKey, issue]));
   const adjudications = await readAdjudications(baseDir);
-  const foldedClaims = foldClaimDecisions(adjudications);
+  const foldedAdjudications = foldAdjudications(adjudications);
+  const foldedClaims = foldClaimDecisions(adjudications, foldedAdjudications);
   const rejectedClaimKeys = foldedClaims.rejectedKeys;
   const resolvedClaimKeys = new Set([...foldedClaims.acceptedKeys, ...rejectedClaimKeys]);
   const allClaims = await options.store.listAllClaims();
@@ -85,20 +83,37 @@ export async function runLintSuite(options: RunLintSuiteOptions): Promise<LintSu
   let reopened = 0;
   let resolved = 0;
 
-  for (const pageKey of scopeKeys) {
-    const pagePath = options.planPages?.find((page) => page.pageKey === pageKey)?.pagePath ?? pathByPageKey.get(pageKey) ?? `${pageKey}.md`;
+  const planPageByKey = new Map((options.planPages ?? []).map((page) => [page.pageKey, page]));
+  const conflictsByPage = new Map<string, typeof conflicts>();
+  for (const conflict of conflicts) {
+    conflictsByPage.set(conflict.pageKey, [...(conflictsByPage.get(conflict.pageKey) ?? []), conflict]);
+  }
+  const lowEvidenceByPage = new Map<string, typeof allClaims>();
+  for (const claim of allClaims) {
+    if (claim.blockKey !== 'claims' || resolvedClaimKeys.has(claim.claimKey)) continue;
+    if (claim.confidence !== null && claim.confidence >= 0.5) continue;
+    lowEvidenceByPage.set(claim.pageKey, [...(lowEvidenceByPage.get(claim.pageKey) ?? []), claim]);
+  }
+  const pendingIssuesByPage = new Map<string, typeof openIssuesBefore>();
+  for (const issue of openIssuesBefore) {
+    pendingIssuesByPage.set(issue.pageKey, [...(pendingIssuesByPage.get(issue.pageKey) ?? []), issue]);
+  }
+
+  const scanOne = async (pageKey: string): Promise<{ created: number; reopened: number; resolved: number }> => {
+    const pagePath = planPageByKey.get(pageKey)?.pagePath ?? pathByPageKey.get(pageKey) ?? `${pageKey}.md`;
     const targetPath = resolve(wikiDir, pagePath);
     if (!isWithinPath(wikiDir, targetPath) || !isRealPathWithin(wikiDir, targetPath)) {
       throw new LintWikiError('CONFIG_INVALID', { detailMessage: '页面路径指向 Wiki 外。', details: { path: pagePath } });
     }
     const text = await readFile(targetPath, 'utf8');
     const baselineBlockKeys = new Set((await options.store.listBlocks(pageKey)).map((block) => block.blockKey));
-    const planned = options.planPages?.find((page) => page.pageKey === pageKey);
+    const planned = planPageByKey.get(pageKey);
+    const pagePending = (pendingIssuesByPage.get(pageKey) ?? []);
     const pagePlan = planned ?? (pendingPages.has(pageKey) ? {
         pageKey, pagePath, action: 'skipped', pageHashBefore: null, nextPageText: null,
-        claims: [], sourcePaths: [...pendingPages.values()].filter((issue) => issue.pageKey === pageKey && issue.sourcePath)
+        claims: [], sourcePaths: pagePending.filter((issue) => issue.sourcePath)
           .map((issue) => issue.sourcePath as string),
-        blocks: [...pendingPages.values()].filter((issue) => issue.pageKey === pageKey && issue.ruleId === 'AUTO_BLOCK_CONFLICT')
+        blocks: pagePending.filter((issue) => issue.ruleId === 'AUTO_BLOCK_CONFLICT')
           .map((issue) => ({
             blockKey: issue.blockKey ?? 'entries', action: 'conflict', currentHash: null,
             baselineHash: issue.evidence.split(':').at(-1) ?? null,
@@ -152,26 +167,42 @@ export async function runLintSuite(options: RunLintSuiteOptions): Promise<LintSu
       ...engineDrafts,
       ...planConflictDrafts(pagePlan, text),
       ...lifecycleDrafts,
-      ...claimConflictDrafts(conflicts, pageKey),
-      ...lowEvidenceDrafts(allClaims, pageKey, resolvedClaimKeys),
-    ].filter((draft) => !isIssueSuppressed(draft, adjudications));
+      ...claimConflictDrafts(conflictsByPage.get(pageKey) ?? [], pageKey),
+      ...lowEvidenceDrafts(lowEvidenceByPage.get(pageKey) ?? [], pageKey, resolvedClaimKeys),
+    ].filter((draft) => !isIssueSuppressedByFold(draft, foldedAdjudications));
 
     const issueDrafts = drafts.map((draft): NewLintIssue => ({ ...draft }));
     if (options.store.reconcilePageIssues) {
-      const result = await options.store.reconcilePageIssues(pageKey, issueDrafts, seenAt);
-      created += result.created;
-      reopened += result.reopened;
-      resolved += result.resolved;
-      continue;
+      return options.store.reconcilePageIssues(pageKey, issueDrafts, seenAt);
     }
     const result = await options.store.syncIssues(pageKey, issueDrafts, seenAt);
-    created += result.created;
-    reopened += result.reopened;
-    resolved += await options.store.resolveMissingIssues(
+    const closed = await options.store.resolveMissingIssues(
       pageKey,
       drafts.map((draft) => draft.fingerprint),
       seenAt,
     );
+    return { ...result, resolved: closed };
+  };
+
+  // 扫描只读磁盘与解析，写入按页收口放进同一事务，避免 N 页 × 多次 fsync。
+  if (options.store.transaction && options.store.reconcilePageIssues) {
+    const results = await options.store.transaction(async () => {
+      const out: Array<{ created: number; reopened: number; resolved: number }> = [];
+      for (const pageKey of scopeKeys) out.push(await scanOne(pageKey));
+      return out;
+    });
+    for (const r of results) {
+      created += r.created;
+      reopened += r.reopened;
+      resolved += r.resolved;
+    }
+  } else {
+    for (const pageKey of scopeKeys) {
+      const r = await scanOne(pageKey);
+      created += r.created;
+      reopened += r.reopened;
+      resolved += r.resolved;
+    }
   }
 
   // 套件级收敛：页面已从 Wiki 删除（或从未纳入本次范围）时，

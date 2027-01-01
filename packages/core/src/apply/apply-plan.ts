@@ -10,7 +10,7 @@ import { scanMarkdown, sha256 } from '../markdown/scan.js';
 import { CompilePlanSchema, type CompilePlan, type PlanPage } from '../plan/types.js';
 import { computeInputsHash, adjudicationsHash } from '../plan/build-plan.js';
 import type { StorePort } from '../ports/store.js';
-import { createJournal, markCompleted, markFailed, markFileWritten } from '../recovery/journal.js';
+import { createJournal, markCompleted, markFailed, markFilesWritten } from '../recovery/journal.js';
 import { repairIndex } from '../recovery/repair-index.js';
 import { writeFileWithinRoot } from '../fs/atomic-write.js';
 import { isWithinPath, isRealPathWithin } from '../fs/path-guard.js';
@@ -224,13 +224,13 @@ async function runApplyPlan(input: RunApplyPlanInput): Promise<ApplyPlanResult> 
         skippedPages.push({ pageKey: page.pageKey, reason: '本次未勾选，保留待下次预览' });
         continue;
       }
-      if (!pageNeedsWrite(page)) continue;
-      if (page.nextPageText === null) continue;
+      if (!pageNeedsWrite(page) || page.nextPageText === null) continue;
 
       await writeFileAtomic(wikiDir, safePagePath(wikiDir, page), page.nextPageText);
       writtenFiles.push(page.pagePath);
-      if (writablePages.length > 0) await markFileWritten(baseDir, journalRunId, page.pagePath);
     }
+    // 全部写入完成后一次性更新 journal 的 written 标记，避免每页全量读写恢复日志。
+    if (writtenFiles.length > 0) await markFilesWritten(baseDir, journalRunId, writtenFiles);
   } catch (error) {
     if (writablePages.length > 0) {
       await markFailed(baseDir, journalRunId, messageOf(error)).catch(() => undefined);
@@ -242,6 +242,12 @@ async function runApplyPlan(input: RunApplyPlanInput): Promise<ApplyPlanResult> 
   let indexUpdated = true;
   let partialFailure: ApplyPartialFailure | undefined;
 
+  // 提前算一次输入哈希与来源索引，避免按区块/按页重复读盘计算与扫描。
+  const stageBInputsHash = computeInputsHash({
+    config, baseDir, sourceHashes: currentHashes, adjudicationsHash: await adjudicationsHash(baseDir),
+  });
+  const scannedByPath = new Map(scanned.map((file) => [file.path, file]));
+  const nowIso = clock().toISOString();
   try {
     // 先从磁盘补齐派生索引。这样即使 index.sqlite 被删除，
     // 一次 preview + apply 也能恢复 pages、blocks 和 FTS；已有 provenance/claims 会保留。
@@ -294,27 +300,14 @@ async function runApplyPlan(input: RunApplyPlanInput): Promise<ApplyPlanResult> 
     }
     for (const page of plan.pages) {
       if (!writtenFiles.includes(page.pagePath)) continue;
-      for (const sourcePath of page.sourcePaths) {
-        const hash = currentHashes[sourcePath];
-        if (!hash) continue;
-        const existing = await store.getSource(sourcePath);
-        const file = scanned.find((item) => item.path === sourcePath);
-        await store.upsertSource({
-          path: sourcePath,
-          contentHash: hash,
-          size: file?.size ?? existing?.size ?? 0,
-          mtimeMs: file?.mtimeMs ?? existing?.mtimeMs ?? 0,
-          title: existing?.title ?? null,
-          pageKey: page.pageKey,
-        });
-      }
       if (!writablePages.includes(page)) continue; // S7.147：仅实际写入的页面进入索引更新。
       if (page.nextPageText === null) continue;
+      const pageHash = sha256(page.nextPageText);
       await store.upsertPage({
         pageKey: page.pageKey,
         path: page.pagePath,
-        contentHash: sha256(page.nextPageText),
-        updatedAt: clock().toISOString(),
+        contentHash: pageHash,
+        updatedAt: nowIso,
       });
       const parsed = parseBlocks(page.nextPageText);
       for (const span of parsed.blocks) {
@@ -326,13 +319,11 @@ async function runApplyPlan(input: RunApplyPlanInput): Promise<ApplyPlanResult> 
           provider: config.providers.default,
           model: config.providers.model ?? null,
           promptVersion: 's1-local-deterministic',
-          inputHash: computeInputsHash({
-            config, baseDir, sourceHashes: currentHashes, adjudicationsHash: await adjudicationsHash(baseDir),
-          }),
+          inputHash: stageBInputsHash,
           inputTokens: Math.ceil((page.nextPageText.length) / 2),
           outputTokens: content.length,
           estimatedCostUsd: 0,
-          generatedAt: clock().toISOString(),
+          generatedAt: nowIso,
         });
       }
       const claims: ClaimRecord[] = page.claims.map((claim) => ({
@@ -357,24 +348,19 @@ async function runApplyPlan(input: RunApplyPlanInput): Promise<ApplyPlanResult> 
       for (const sourcePath of page.sourcePaths) {
         const hash = currentHashes[sourcePath];
         if (!hash) continue;
-        const existing = await store.getSource(sourcePath);
-        const file = scanned.find((item) => item.path === sourcePath);
+        const file = scannedByPath.get(sourcePath);
         await store.upsertSource({
           path: sourcePath,
           contentHash: hash,
-          size: file?.size ?? existing?.size ?? 0,
-          mtimeMs: file?.mtimeMs ?? existing?.mtimeMs ?? 0,
-          title: existing?.title ?? null,
+          size: file?.size ?? 0,
+          mtimeMs: file?.mtimeMs ?? 0,
+          title: null,
           pageKey: page.pageKey,
         });
       }
     }
-    // FTS 是可重建派生索引；阶段 B 成功后同步所有当前 Wiki 页面。
-    const indexedPages = await store.listPages();
-    for (const indexedPage of indexedPages) {
-      const indexedText = await readIfExists(join(wikiDir, indexedPage.path));
-      if (indexedText !== undefined) await store.indexPageText(indexedPage.pageKey, indexedPage.path, indexedText);
-    }
+    // repairIndex 已用磁盘最新内容调用过 rebuildSearchIndex；上面 upsertPage 的
+    // 内容哈希与磁盘写入文本一致，无需再对全部页面重读一遍并重建 FTS。
   } catch (error) {
     indexUpdated = false;
     partialFailure = { stage: 'index', message: messageOf(error) };

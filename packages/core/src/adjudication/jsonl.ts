@@ -112,8 +112,12 @@ export function evidenceSnapshotHash(parts: readonly string[]): string {
  * 快照哈希与指纹一样不含行号：页面上方插入一行不该推翻人工裁决。
  * 升级过渡：旧事件按旧指纹（含行号）记录，这里按旧公式再查一次。
  */
-export function isIssueSuppressed(issue: Pick<LintIssueDraft, 'fingerprint' | 'ruleId' | 'pageKey' | 'blockKey' | 'line' | 'evidence'> & { legacyFingerprint?: string }, events: readonly AdjudicationEvent[]): boolean {
-  const folded = foldAdjudications(events);
+export type FoldedAdjudications = ReturnType<typeof foldAdjudications>;
+
+export function isIssueSuppressedByFold(
+  issue: Pick<LintIssueDraft, 'fingerprint' | 'ruleId' | 'pageKey' | 'blockKey' | 'line' | 'evidence'> & { legacyFingerprint?: string },
+  folded: FoldedAdjudications,
+): boolean {
   const match = folded.get(`issue:${issue.fingerprint}`);
   const snapshot = evidenceSnapshotHash([
     issue.ruleId,
@@ -141,4 +145,8 @@ export function isIssueSuppressed(issue: Pick<LintIssueDraft, 'fingerprint' | 'r
     return legacy.decision === 'mute' || legacy.decision === 'reject' || legacy.decision === 'accept' || legacy.decision === 'merge';
   }
   return false;
+}
+
+export function isIssueSuppressed(issue: Pick<LintIssueDraft, 'fingerprint' | 'ruleId' | 'pageKey' | 'blockKey' | 'line' | 'evidence'> & { legacyFingerprint?: string }, events: readonly AdjudicationEvent[]): boolean {
+  return isIssueSuppressedByFold(issue, foldAdjudications(events));
 }

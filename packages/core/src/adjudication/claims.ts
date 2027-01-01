@@ -21,8 +21,11 @@ export interface ClaimDecisionSummary {
  * 从裁决事件折叠出 claim 决策。
  * 以最后一条事件为准；accept 必须带 payload 才能重建内容。
  */
-export function foldClaimDecisions(events: readonly AdjudicationEvent[]): ClaimDecisionSummary {
-  const folded = foldAdjudications(events);
+export function foldClaimDecisions(
+  events: readonly AdjudicationEvent[],
+  preFolded?: ReturnType<typeof foldAdjudications>,
+): ClaimDecisionSummary {
+  const folded = preFolded ?? foldAdjudications(events);
   const accepted: AcceptedClaim[] = [];
   const acceptedKeys = new Set<string>();
   const rejectedKeys = new Set<string>();
