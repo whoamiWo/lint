@@ -298,8 +298,9 @@ async function runApplyPlan(input: RunApplyPlanInput): Promise<ApplyPlanResult> 
     for (const change of plan.changedSources.filter((item) => item.kind === 'deleted')) {
       await store.deleteSource(change.path);
     }
+    const writtenSet = new Set(writtenFiles);
     for (const page of plan.pages) {
-      if (!writtenFiles.includes(page.pagePath)) continue;
+      if (!writtenSet.has(page.pagePath)) continue;
       if (!writablePages.includes(page)) continue; // S7.147：仅实际写入的页面进入索引更新。
       if (page.nextPageText === null) continue;
       const pageHash = sha256(page.nextPageText);

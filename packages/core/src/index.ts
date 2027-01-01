@@ -30,7 +30,8 @@ export type { ExtractedEntry, ExtractionResult } from './synth/local-determinist
 export { applySlice } from './slice/apply.js';
 export type { ApplySliceOptions, ApplySliceResult, SourceChange, SkippedSource, SkipReason } from './slice/apply.js';
 export { applyPlan } from './apply/apply-plan.js';
-export { createJournal, journalPath, listJournalFiles, loadJournal, markCompleted, markFailed, markFileWritten, markRecovered } from './recovery/journal.js';
+export { createJournal, journalPath, listJournalFiles, loadJournal, markCompleted, markFailed, markFilesWritten, markFileWritten, markRecovered } from './recovery/journal.js';
+export { foldAdjudications, isIssueSuppressedByFold } from './adjudication/jsonl.js';
 export type { RecoveryJournal, JournalFile, JournalStatus, FileWriteStatus } from './recovery/journal.js';
 export { inspectRecovery } from './recovery/inspect.js';
 export { cleanupTempFiles, findTempFiles } from './recovery/temp-files.js';
