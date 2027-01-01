@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import type { LintIssueDraft } from '../lint/engine.js';
 import type { AdjudicationEvent } from './types.js';
 import { isAbsolute } from 'node:path';
+import { LintWikiError } from '../errors/codes.js';
 
 /**
  * 裁决真源：追加只写的 JSONL。
@@ -20,7 +21,9 @@ export function parseAdjudications(content: string): AdjudicationEvent[] {
 export function parseAdjudicationsStrict(content: string): AdjudicationEvent[] {
   const parsed = parseAdjudicationsDetailed(content);
   if (parsed.invalidLines.length > 0) {
-    throw new Error(`裁决历史第 ${parsed.invalidLines.join('、')} 行损坏，请修复或恢复备份。`);
+    throw new LintWikiError('DB_ERROR', {
+      detailMessage: `裁决历史第 ${parsed.invalidLines.join('、')} 行损坏，请修复或恢复备份。`,
+    });
   }
   return parsed.events;
 }

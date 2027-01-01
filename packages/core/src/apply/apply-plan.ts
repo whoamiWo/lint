@@ -229,7 +229,8 @@ async function runApplyPlan(input: RunApplyPlanInput): Promise<ApplyPlanResult> 
       await writeFileAtomic(wikiDir, safePagePath(wikiDir, page), page.nextPageText);
       writtenFiles.push(page.pagePath);
     }
-    // 全部写入完成后一次性更新 journal 的 written 标记，避免每页全量读写恢复日志。
+    // inspectRecovery 按磁盘真实哈希（before/after/changed）判定恢复动作，不依赖逐页 writeStatus；
+    // 因此全部写完后一次批量更新 journal 既准确又避免 N 次全量读写恢复日志。
     if (writtenFiles.length > 0) await markFilesWritten(baseDir, journalRunId, writtenFiles);
   } catch (error) {
     if (writablePages.length > 0) {

@@ -73,3 +73,8 @@ describe('S7.188 detailMessage 透传', () => {
     expect(toPublicError(explicit).details).toEqual({ reason: '来源发生变化。' });
   });
 });
+
+it('S7.195 裁决历史损坏时抛 DB_ERROR 而非裸 Error', async () => {
+  const { parseAdjudicationsStrict } = await import('../src/adjudication/jsonl');
+  expect(() => parseAdjudicationsStrict('{broken\n')).toThrowError(expect.objectContaining({ code: 'DB_ERROR' }));
+});
