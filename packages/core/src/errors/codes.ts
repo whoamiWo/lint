@@ -107,6 +107,8 @@ export interface PublicError {
 export class LintWikiError extends Error {
   readonly code: ErrorCode;
   readonly details?: Record<string, unknown>;
+  /** 面向用户的安全中文细节（构造方明确声明，不含内部堆栈）。 */
+  readonly detailMessage?: string;
 
   constructor(
     code: ErrorCode,
@@ -119,6 +121,7 @@ export class LintWikiError extends Error {
     this.name = 'LintWikiError';
     this.code = code;
     if (init?.details) this.details = init.details;
+    if (init?.detailMessage) this.detailMessage = init.detailMessage;
   }
 }
 
@@ -131,11 +134,16 @@ export function isErrorCode(value: unknown): value is ErrorCode {
  */
 export function toPublicError(error: unknown): PublicError {
   if (error instanceof LintWikiError) {
+    // detailMessage 由构造方显式提供的中文原因组成，安全透传给前端 details.reason；
+    // 绝不从 error.message 里截取，避免夹带英文异常文本或路径。
+    const details = error.detailMessage !== undefined
+      ? { ...(error.details ?? {}), ...(typeof error.details?.reason === 'string' ? {} : { reason: error.detailMessage }) }
+      : error.details;
     return {
       code: error.code,
       message: ERROR_MESSAGES[error.code],
       hint: ERROR_HINTS[error.code],
-      ...(error.details ? { details: error.details } : {}),
+      ...(details ? { details } : {}),
     };
   }
   return { code: 'INTERNAL', message: ERROR_MESSAGES.INTERNAL, hint: ERROR_HINTS.INTERNAL };

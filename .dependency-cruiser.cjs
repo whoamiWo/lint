@@ -32,12 +32,12 @@ module.exports = {
     {
       name: 'llm-only-imports-contracts',
       comment:
-        '适配层可依赖 core 的 ports、claims、synth（纯类型与纯函数），但不得依赖编排模块（plan/apply/lint/slice）。',
+        '适配层可依赖 core 的 ports、claims、synth、errors（纯类型、纯函数与错误契约），但不得依赖编排模块（plan/apply/lint/slice）。',
       severity: 'error',
       from: { path: '^packages/llm/' },
       to: {
         path: '^packages/core/',
-        pathNot: '^packages/core/src/(ports|claims|synth)/',
+        pathNot: '^packages/core/src/(ports|claims|synth|errors)/',
       },
     },
     {

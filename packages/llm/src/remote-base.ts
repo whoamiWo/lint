@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import type { ClaimExtractor, ExtractionInput, ExtractionResult, HttpClientOptions, LlmProviderName, RawClaim } from '@lintwiki/core/ports/llm';
 import { RawClaimsResponseSchema } from '@lintwiki/core/claims/schema';
 import { pricingFor } from '@lintwiki/core/ports/llm';
+import { LintWikiError } from '@lintwiki/core/errors/codes';
 import { postJson, parseStructuredContent } from './http.js';
 
 export interface RemoteExtractorOptions extends HttpClientOptions {
@@ -32,8 +33,24 @@ export abstract class RemoteExtractor implements ClaimExtractor {
   async extract(input: ExtractionInput): Promise<ExtractionResult> {
     const response = await this.request(input);
     let parsed: unknown;
-    try { parsed = parseStructuredContent(response.content); } catch { throw new Error('模型返回内容无法解析为 JSON。'); }
-    const validated = RawClaimsResponseSchema.parse(parsed);
+    try {
+      parsed = parseStructuredContent(response.content);
+    } catch (cause) {
+      throw new LintWikiError('MODEL_UNAVAILABLE', {
+        cause,
+        detailMessage: '模型返回内容无法解析为 JSON。',
+        details: { reason: '模型返回内容无法解析为 JSON。' },
+      });
+    }
+    const checked = RawClaimsResponseSchema.safeParse(parsed);
+    if (!checked.success) {
+      throw new LintWikiError('MODEL_UNAVAILABLE', {
+        cause: checked.error,
+        detailMessage: '模型返回内容缺少合法的 claims 结构。',
+        details: { reason: '模型返回内容缺少合法的 claims 结构。' },
+      });
+    }
+    const validated = checked.data;
     const inputTokens = response.inputTokens ?? Math.ceil(input.content.length / 2);
     const outputTokens = response.outputTokens ?? Math.ceil(response.content.length / 2);
     const model = this.modelFor(input);

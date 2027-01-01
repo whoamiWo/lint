@@ -28,6 +28,19 @@ const VALID = JSON.stringify({
 });
 
 describe('远端抽取基类', () => {
+  it('返回非 JSON 时抛出 MODEL_UNAVAILABLE 且保留中文原因', async () => {
+    await expect(new Stub({ content: 'not json' }).extract(input)).rejects.toMatchObject({
+      code: 'MODEL_UNAVAILABLE',
+      detailMessage: '模型返回内容无法解析为 JSON。',
+    });
+  });
+
+  it('返回 JSON 但缺少 claims 结构时抛出 MODEL_UNAVAILABLE', async () => {
+    await expect(new Stub({ content: '{"rows":[]}' }).extract(input)).rejects.toMatchObject({
+      code: 'MODEL_UNAVAILABLE',
+    });
+  });
+
   it('解析裸 JSON 响应', async () => {
     const result = await new Stub({ content: VALID }).extract(input);
     expect(result.claims).toHaveLength(1);

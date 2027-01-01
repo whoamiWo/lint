@@ -62,3 +62,14 @@ describe('错误码契约', () => {
     expect(JSON.stringify(pub)).not.toContain('ECONNREFUSED');
   });
 });
+
+describe('S7.188 detailMessage 透传', () => {
+  it('detailMessage 作为 details.reason 暴露给界面，且不覆盖已有 reason', () => {
+    const plain = new LintWikiError('CONFIG_INVALID', { detailMessage: '配置文件不是合法的 JSON（第 2 行）。' });
+    const pub = toPublicError(plain);
+    expect(pub.details).toEqual({ reason: '配置文件不是合法的 JSON（第 2 行）。' });
+
+    const explicit = new LintWikiError('PLAN_STALE', { details: { reason: '来源发生变化。' }, detailMessage: '内部原因' });
+    expect(toPublicError(explicit).details).toEqual({ reason: '来源发生变化。' });
+  });
+});
