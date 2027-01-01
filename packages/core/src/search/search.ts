@@ -22,14 +22,15 @@ export function makeSnippet(raw: string, query: string, maxLength = 96): string 
   const needles = queryTerms(query)
     .map((term) => term.toLowerCase())
     .filter((term) => term.length > 0);
+  // 优先用出现位置最靠前的命中词定位摘要：否则用户查「缓存 Redis」时，
+  // 正文里早出现的 Redis 会被放后面的 needles[0] 抢掉窗口位置。
   let offset = -1;
   let needle = '';
   for (const candidate of needles) {
     const found = haystack.indexOf(candidate);
-    if (found >= 0) {
+    if (found >= 0 && (offset < 0 || found < offset)) {
       offset = found;
       needle = candidate;
-      break;
     }
   }
   if (offset < 0 && needles.length > 0) needle = needles[0]!;

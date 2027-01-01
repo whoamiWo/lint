@@ -158,3 +158,11 @@ describe('全文搜索端到端', () => {
     await store.close();
   });
 });
+
+describe('S7.194 搜索摘要定位', () => {
+  it('多个查询词时围绕正文最靠前的命中词截取，而不是只看第一个查询词', () => {
+    const raw = `${'铺垫'.repeat(40)}Redis ${'后续'.repeat(40)}缓存`;
+    const snippet = makeSnippet(raw, '缓存 Redis', 40);
+    expect(snippet).toContain('Redis');
+  });
+});
