@@ -699,6 +699,7 @@ async function adjudicateClaim(workspace: Workspace, body: unknown): Promise<Api
   const textError = adjudicationTextError(body);
   if (textError) return textError;
   const request = (body ?? {}) as { claimKey?: string; decision?: AdjudicationDecision; note?: string };
+  if (request.note !== undefined && typeof request.note !== 'string') return fail('CONFIG_INVALID', { field: 'note' });
   if (typeof request.claimKey !== 'string' || request.claimKey.trim().length === 0) return fail('CONFIG_INVALID', { field: 'claimKey' });
   if (request.decision !== 'accept' && request.decision !== 'reject') {
     return fail('CONFIG_INVALID', { field: 'decision' });
